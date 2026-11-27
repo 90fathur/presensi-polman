@@ -130,6 +130,11 @@ $is_rsud_depu_admin = (in_array(session()->get('level'), ['Superadmin', 'kabupat
                 <i class="fas fa-bullhorn me-2 text-warning"></i> Manajemen Apel
             </a>
 
+            <a class="nav-link text-white mb-2 <?= ($segment == 'kegiatan') ? 'active-link' : 'opacity-75' ?>" href="<?= base_url('kegiatan') ?>">
+                <i class="fas fa-calendar-check me-2 text-info"></i> Absen Kegiatan
+                <span class="badge bg-info text-dark ms-1" style="font-size: 0.55rem;">BARU</span>
+            </a>
+
             <?php if (session()->get('username') == 'superadmin'): ?>
                 <a class="nav-link text-white mb-2 <?= ($segment == 'bulkabsen') ? 'active-link' : 'opacity-75' ?>" href="<?= base_url('bulkabsen') ?>">
                     <i class="fas fa-calendar-check me-2 text-info"></i> Matriks Absen (SA)

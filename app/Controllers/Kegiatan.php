@@ -1,0 +1,413 @@
+<?php
+
+namespace App\Controllers;
+
+use App\Models\KegiatanModel;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use PhpOffice\PhpSpreadsheet\Style\Alignment;
+use PhpOffice\PhpSpreadsheet\Style\Border;
+use PhpOffice\PhpSpreadsheet\Style\Fill;
+
+class Kegiatan extends BaseController
+{
+    protected $db;
+
+    public function __construct()
+    {
+        date_default_timezone_set('Asia/Makassar');
+        $this->db = \Config\Database::connect();
+        KegiatanModel::ensureTables();
+    }
+
+    private function isAdminKabupaten(): bool
+    {
+        return in_array(session()->get('level'), ['Superadmin', 'kabupaten']);
+    }
+
+    /**
+     * Halaman Utama Manajemen Absen Kegiatan Khusus / Hari Libur
+     */
+    public function index()
+    {
+        $level = session()->get('level');
+        $id_opd = session()->get('id_opd');
+
+        $builder = $this->db->table('kegiatan_khusus k')
+            ->select('k.*, o.nama_opd as opd_penyelenggara, (SELECT COUNT(*) FROM kegiatan_absensi ka WHERE ka.id_kegiatan = k.id_kegiatan) as total_hadir')
+            ->join('opd o', 'o.id_opd = k.id_opd_penyelenggara', 'left');
+
+        // Jika bukan admin kabupaten/superadmin, tampilkan kegiatan umum (kabupaten) + kegiatan yang dibuat OPD-nya
+        if (!$this->isAdminKabupaten()) {
+            $builder->groupStart()
+                ->where('k.id_opd_penyelenggara IS NULL', null, false)
+                ->orWhere('k.id_opd_penyelenggara', 0)
+                ->orWhere('k.id_opd_penyelenggara', $id_opd)
+                ->groupEnd();
+        }
+
+        $list_kegiatan = $builder
+            ->orderBy('k.tanggal', 'DESC')
+            ->orderBy('k.id_kegiatan', 'DESC')
+            ->get()
+            ->getResultArray();
+
+        $total_kegiatan = count($list_kegiatan);
+        $aktif_hari_ini = 0;
+        $total_peserta = 0;
+        $today = date('Y-m-d');
+        foreach ($list_kegiatan as $k) {
+            if ($k['status_aktif'] == 1 && $k['tanggal'] == $today) {
+                $aktif_hari_ini++;
+            }
+            $total_peserta += (int)($k['total_hadir'] ?? 0);
+        }
+
+        $list_opd = $this->db->table('opd')->orderBy('nama_opd', 'ASC')->get()->getResultArray();
+
+        return view('admin/kegiatan_index', [
+            'title'          => 'Absen Kegiatan & Hari Libur',
+            'list_kegiatan'  => $list_kegiatan,
+            'list_opd'       => $list_opd,
+            'level'          => $level,
+            'id_opd_admin'   => $id_opd,
+            'total_kegiatan' => $total_kegiatan,
+            'aktif_hari_ini' => $aktif_hari_ini,
+            'total_peserta'  => $total_peserta,
+        ]);
+    }
+
+    /**
+     * Simpan Kegiatan Baru & Generate Link Absen
+     */
+    public function store()
+    {
+        $level = session()->get('level');
+        if (!in_array($level, ['Superadmin', 'kabupaten', 'opd'])) {
+            return redirect()->back()->with('error', 'Anda tidak memiliki akses untuk membuat kegiatan.');
+        }
+
+        $nama = trim((string)$this->request->getPost('nama_kegiatan'));
+        $tanggal = $this->request->getPost('tanggal') ?: date('Y-m-d');
+
+        if (empty($nama)) {
+            return redirect()->back()->with('error', 'Nama kegiatan wajib diisi.');
+        }
+
+        $kode_unik = KegiatanModel::generateKodeUnik($nama, $tanggal);
+        $id_opd_penyelenggara = $this->isAdminKabupaten()
+            ? ($this->request->getPost('id_opd_penyelenggara') ?: null)
+            : session()->get('id_opd');
+
+        $data = [
+            'kode_unik'            => $kode_unik,
+            'nama_kegiatan'        => $nama,
+            'kategori'             => $this->request->getPost('kategori') ?: 'Kegiatan Hari Libur',
+            'deskripsi'            => $this->request->getPost('deskripsi'),
+            'tanggal'              => $tanggal,
+            'jam_mulai'            => $this->request->getPost('jam_mulai') ?: '06:00',
+            'jam_selesai'          => $this->request->getPost('jam_selesai') ?: '12:00',
+            'nama_lokasi'          => $this->request->getPost('nama_lokasi'),
+            'latitude'             => $this->request->getPost('latitude'),
+            'longitude'            => $this->request->getPost('longitude'),
+            'radius'               => (int)($this->request->getPost('radius') ?: 300),
+            'wajib_radius'         => $this->request->getPost('wajib_radius') ? 1 : 0,
+            'wajib_foto'           => $this->request->getPost('wajib_foto') ? 1 : 0,
+            'lock_device'          => $this->request->getPost('lock_device') ? 1 : 0,
+            'izinkan_manual'       => $this->request->getPost('izinkan_manual') ? 1 : 0,
+            'id_opd_penyelenggara' => $id_opd_penyelenggara,
+            'dibuat_oleh'          => session()->get('id_user'),
+            'status_aktif'         => $this->request->getPost('status_aktif') ? 1 : 0,
+            'created_at'           => date('Y-m-d H:i:s'),
+        ];
+
+        $this->db->table('kegiatan_khusus')->insert($data);
+        $link = base_url('kegiatanweb/absen/' . $kode_unik);
+
+        return redirect()->to(base_url('kegiatan'))
+            ->with('success', 'Kegiatan berhasil dibuat! Link Absen siap dibagikan.')
+            ->with('new_link', $link)
+            ->with('new_kegiatan_nama', $nama);
+    }
+
+    /**
+     * Update Setting Kegiatan
+     */
+    public function update($id)
+    {
+        $kegiatan = $this->db->table('kegiatan_khusus')->where('id_kegiatan', $id)->get()->getRowArray();
+        if (!$kegiatan) {
+            return redirect()->to(base_url('kegiatan'))->with('error', 'Kegiatan tidak ditemukan.');
+        }
+
+        if (!$this->isAdminKabupaten() && (int)$kegiatan['id_opd_penyelenggara'] !== (int)session()->get('id_opd')) {
+            return redirect()->back()->with('error', 'Anda tidak memiliki izin mengubah kegiatan ini.');
+        }
+
+        $data = [
+            'nama_kegiatan'  => trim((string)$this->request->getPost('nama_kegiatan')),
+            'kategori'       => $this->request->getPost('kategori') ?: 'Kegiatan Hari Libur',
+            'deskripsi'      => $this->request->getPost('deskripsi'),
+            'tanggal'        => $this->request->getPost('tanggal'),
+            'jam_mulai'      => $this->request->getPost('jam_mulai'),
+            'jam_selesai'    => $this->request->getPost('jam_selesai'),
+            'nama_lokasi'    => $this->request->getPost('nama_lokasi'),
+            'latitude'       => $this->request->getPost('latitude'),
+            'longitude'      => $this->request->getPost('longitude'),
+            'radius'         => (int)($this->request->getPost('radius') ?: 300),
+            'wajib_radius'   => $this->request->getPost('wajib_radius') ? 1 : 0,
+            'wajib_foto'     => $this->request->getPost('wajib_foto') ? 1 : 0,
+            'lock_device'    => $this->request->getPost('lock_device') ? 1 : 0,
+            'izinkan_manual' => $this->request->getPost('izinkan_manual') ? 1 : 0,
+            'status_aktif'   => $this->request->getPost('status_aktif') ? 1 : 0,
+            'updated_at'     => date('Y-m-d H:i:s'),
+        ];
+
+        if ($this->isAdminKabupaten()) {
+            $data['id_opd_penyelenggara'] = $this->request->getPost('id_opd_penyelenggara') ?: null;
+        }
+
+        $this->db->table('kegiatan_khusus')->where('id_kegiatan', $id)->update($data);
+
+        return redirect()->to(base_url('kegiatan'))->with('success', 'Pengaturan kegiatan berhasil diperbarui!');
+    }
+
+    /**
+     * Toggle Aktif / Tutup Link Absen Secara Cepat
+     */
+    public function toggle_status($id)
+    {
+        $kegiatan = $this->db->table('kegiatan_khusus')->where('id_kegiatan', $id)->get()->getRowArray();
+        if (!$kegiatan) {
+            return $this->response->setJSON(['status' => 'error', 'message' => 'Kegiatan tidak ditemukan']);
+        }
+
+        if (!$this->isAdminKabupaten() && (int)$kegiatan['id_opd_penyelenggara'] !== (int)session()->get('id_opd')) {
+            return $this->response->setJSON(['status' => 'error', 'message' => 'Tidak diizinkan']);
+        }
+
+        $newStatus = $kegiatan['status_aktif'] ? 0 : 1;
+        $this->db->table('kegiatan_khusus')->where('id_kegiatan', $id)->update([
+            'status_aktif' => $newStatus,
+            'updated_at'   => date('Y-m-d H:i:s'),
+        ]);
+
+        return $this->response->setJSON([
+            'status'       => 'success',
+            'status_aktif' => $newStatus,
+            'message'      => $newStatus ? 'Link Absen Dibuka/Aktif' : 'Link Absen Ditutup',
+        ]);
+    }
+
+    /**
+     * Hapus Kegiatan & File Foto Dokumentasi Terkait
+     */
+    public function delete($id)
+    {
+        $kegiatan = $this->db->table('kegiatan_khusus')->where('id_kegiatan', $id)->get()->getRowArray();
+        if (!$kegiatan) {
+            return redirect()->to(base_url('kegiatan'))->with('error', 'Kegiatan tidak ditemukan.');
+        }
+
+        if (!$this->isAdminKabupaten() && (int)$kegiatan['id_opd_penyelenggara'] !== (int)session()->get('id_opd')) {
+            return redirect()->back()->with('error', 'Anda tidak memiliki izin menghapus kegiatan ini.');
+        }
+
+        // Hapus file foto dalam folder uploads/kegiatan/{kode_unik}
+        $dir = FCPATH . 'uploads/kegiatan/' . $kegiatan['kode_unik'];
+        if (is_dir($dir)) {
+            $files = glob($dir . '/*');
+            if ($files) {
+                foreach ($files as $f) {
+                    if (is_file($f)) @unlink($f);
+                }
+            }
+            @rmdir($dir);
+        }
+
+        $this->db->table('kegiatan_khusus')->where('id_kegiatan', $id)->delete();
+
+        return redirect()->to(base_url('kegiatan'))->with('success', 'Kegiatan dan data absensinya berhasil dihapus.');
+    }
+
+    /**
+     * Halaman Rekapitulasi Kehadiran Peserta Kegiatan
+     */
+    public function rekap($id)
+    {
+        $kegiatan = $this->db->table('kegiatan_khusus')->where('id_kegiatan', $id)->get()->getRowArray();
+        if (!$kegiatan) {
+            return redirect()->to(base_url('kegiatan'))->with('error', 'Kegiatan tidak ditemukan.');
+        }
+
+        $level = session()->get('level');
+        $id_opd_admin = session()->get('id_opd');
+        $filter_opd = $this->request->getGet('id_opd');
+        $search = trim((string)$this->request->getGet('q'));
+
+        $builder = $this->db->table('kegiatan_absensi a')
+            ->where('a.id_kegiatan', $id);
+
+        if (!$this->isAdminKabupaten() && (int)$kegiatan['id_opd_penyelenggara'] !== (int)$id_opd_admin) {
+            // Jika admin OPD melihat rekap kegiatan Kabupaten, filter default ke OPD-nya (kecuali jika tidak dikunci)
+            $builder->where('a.id_opd', $id_opd_admin);
+        } elseif (!empty($filter_opd)) {
+            $builder->where('a.id_opd', $filter_opd);
+        }
+
+        if (!empty($search)) {
+            $builder->groupStart()
+                ->like('a.nama_lengkap', $search)
+                ->orLike('a.nip', $search)
+                ->orLike('a.nama_opd', $search)
+                ->groupEnd();
+        }
+
+        $peserta = $builder->orderBy('a.jam_absen', 'DESC')->get()->getResultArray();
+
+        // Hitung statistik OPD & total storage foto
+        $rekap_opd = $this->db->table('kegiatan_absensi')
+            ->select('nama_opd, COUNT(*) as jumlah')
+            ->where('id_kegiatan', $id)
+            ->groupBy('nama_opd')
+            ->orderBy('jumlah', 'DESC')
+            ->get()
+            ->getResultArray();
+
+        $total_kb = 0;
+        $total_foto = 0;
+        foreach ($peserta as $p) {
+            if (!empty($p['foto_path'])) {
+                $total_foto++;
+                $total_kb += (int)($p['foto_size_kb'] ?? 0);
+            }
+        }
+
+        $list_opd = $this->db->table('opd')->orderBy('nama_opd', 'ASC')->get()->getResultArray();
+
+        return view('admin/kegiatan_rekap', [
+            'title'        => 'Rekap Kehadiran - ' . $kegiatan['nama_kegiatan'],
+            'kegiatan'     => $kegiatan,
+            'peserta'      => $peserta,
+            'rekap_opd'    => $rekap_opd,
+            'list_opd'     => $list_opd,
+            'filter_opd'   => $filter_opd,
+            'search'       => $search,
+            'level'        => $level,
+            'id_opd_admin' => $id_opd_admin,
+            'total_foto'   => $total_foto,
+            'total_kb'     => $total_kb,
+        ]);
+    }
+
+    /**
+     * Hapus 1 Data Absensi Peserta
+     */
+    public function hapus_absen($id_absensi)
+    {
+        $row = $this->db->table('kegiatan_absensi')->where('id_absensi', $id_absensi)->get()->getRowArray();
+        if (!$row) {
+            return redirect()->back()->with('error', 'Data tidak ditemukan.');
+        }
+
+        $kegiatan = $this->db->table('kegiatan_khusus')->where('id_kegiatan', $row['id_kegiatan'])->get()->getRowArray();
+        if (!$this->isAdminKabupaten() && (int)($kegiatan['id_opd_penyelenggara'] ?? 0) !== (int)session()->get('id_opd') && (int)$row['id_opd'] !== (int)session()->get('id_opd')) {
+            return redirect()->back()->with('error', 'Anda tidak memiliki izin menghapus entri ini.');
+        }
+
+        if (!empty($row['foto_path'])) {
+            $fullPath = FCPATH . ltrim($row['foto_path'], '/');
+            if (is_file($fullPath)) @unlink($fullPath);
+        }
+
+        $this->db->table('kegiatan_absensi')->where('id_absensi', $id_absensi)->delete();
+
+        return redirect()->back()->with('success', 'Entri kehadiran atas nama ' . $row['nama_lengkap'] . ' berhasil dihapus.');
+    }
+
+    /**
+     * Export Daftar Hadir Kegiatan ke Excel (.xlsx)
+     */
+    public function export_excel($id)
+    {
+        $kegiatan = $this->db->table('kegiatan_khusus')->where('id_kegiatan', $id)->get()->getRowArray();
+        if (!$kegiatan) {
+            return redirect()->to(base_url('kegiatan'))->with('error', 'Kegiatan tidak ditemukan.');
+        }
+
+        $filter_opd = $this->request->getGet('id_opd');
+        $builder = $this->db->table('kegiatan_absensi')->where('id_kegiatan', $id);
+        if (!$this->isAdminKabupaten() && (int)$kegiatan['id_opd_penyelenggara'] !== (int)session()->get('id_opd')) {
+            $builder->where('id_opd', session()->get('id_opd'));
+        } elseif (!empty($filter_opd)) {
+            $builder->where('id_opd', $filter_opd);
+        }
+        $rows = $builder->orderBy('nama_opd', 'ASC')->orderBy('jam_absen', 'ASC')->get()->getResultArray();
+
+        $spreadsheet = new Spreadsheet();
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setTitle('Daftar Hadir');
+
+        // Judul Laporan
+        $sheet->setCellValue('A1', 'DAFTAR HADIR KEGIATAN: ' . strtoupper($kegiatan['nama_kegiatan']));
+        $sheet->mergeCells('A1:I1');
+        $sheet->getStyle('A1')->getFont()->setBold(true)->setSize(14);
+        $sheet->getStyle('A1')->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+
+        $infoText = 'Tanggal: ' . date('d-m-Y', strtotime($kegiatan['tanggal']))
+            . ' | Waktu: ' . substr($kegiatan['jam_mulai'], 0, 5) . ' - ' . substr($kegiatan['jam_selesai'], 0, 5) . ' WITA'
+            . (!empty($kegiatan['nama_lokasi']) ? ' | Lokasi: ' . $kegiatan['nama_lokasi'] : '');
+        $sheet->setCellValue('A2', $infoText);
+        $sheet->mergeCells('A2:I2');
+        $sheet->getStyle('A2')->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+
+        // Header Kolom
+        $headers = ['No', 'Nama Lengkap', 'NIP', 'OPD / Unit Kerja', 'Jabatan', 'Jam Absen (WITA)', 'Lokasi / Alamat', 'Titik Koordinat', 'Jarak (m)'];
+        $col = 'A';
+        foreach ($headers as $h) {
+            $sheet->setCellValue($col . '4', $h);
+            $col++;
+        }
+
+        $sheet->getStyle('A4:I4')->applyFromArray([
+            'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
+            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => '1E3A8A']],
+            'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
+        ]);
+        $sheet->getRowDimension(4)->setRowHeight(25);
+
+        $rowNum = 5;
+        $no = 1;
+        foreach ($rows as $r) {
+            $sheet->setCellValue('A' . $rowNum, $no++);
+            $sheet->setCellValue('B' . $rowNum, $r['nama_lengkap']);
+            $sheet->setCellValueExplicit('C' . $rowNum, (string)$r['nip'], \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
+            $sheet->setCellValue('D' . $rowNum, $r['nama_opd']);
+            $sheet->setCellValue('E' . $rowNum, $r['jabatan'] ?: '-');
+            $sheet->setCellValue('F' . $rowNum, date('d/m/Y H:i:s', strtotime($r['jam_absen'])));
+            $sheet->setCellValue('G' . $rowNum, $r['alamat_lokasi'] ?: '-');
+            $coord = (!empty($r['latitude']) && !empty($r['longitude'])) ? ($r['latitude'] . ', ' . $r['longitude']) : '-';
+            $sheet->setCellValue('H' . $rowNum, $coord);
+            $sheet->setCellValue('I' . $rowNum, $r['jarak_meter'] !== null ? $r['jarak_meter'] . ' m' : '-');
+            $rowNum++;
+        }
+
+        if ($rowNum > 5) {
+            $sheet->getStyle('A4:I' . ($rowNum - 1))->getBorders()->getAllBorders()->setBorderStyle(Border::BORDER_THIN);
+        }
+
+        foreach (range('A', 'I') as $columnID) {
+            $sheet->getColumnDimension($columnID)->setAutoSize(true);
+        }
+
+        $filename = 'Daftar_Hadir_' . preg_replace('/[^a-zA-Z0-9_-]/', '_', $kegiatan['nama_kegiatan']) . '_' . $kegiatan['tanggal'] . '.xlsx';
+
+        header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        header('Content-Disposition: attachment;filename="' . $filename . '"');
+        header('Cache-Control: max-age=0');
+
+        $writer = new Xlsx($spreadsheet);
+        $writer->save('php://output');
+        exit;
+    }
+}

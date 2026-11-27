@@ -1,0 +1,301 @@
+<?= $this->extend('layout/main') ?>
+<?= $this->section('content') ?>
+
+<style>
+    .foto-thumb {
+        width: 58px;
+        height: 58px;
+        object-fit: cover;
+        border-radius: 10px;
+        cursor: pointer;
+        border: 2px solid #e2e8f0;
+        transition: transform 0.2s;
+    }
+    .foto-thumb:hover {
+        transform: scale(1.08);
+        border-color: #2563eb;
+    }
+    .print-header {
+        display: none;
+    }
+    @media print {
+        .sidebar, .no-print, #toggleSidebar, footer {
+            display: none !important;
+        }
+        .main-content {
+            margin-left: 0 !important;
+            padding: 0 !important;
+        }
+        .print-header {
+            display: block !important;
+            text-align: center;
+            margin-bottom: 18px;
+            border-bottom: 2px solid #000;
+            padding-bottom: 10px;
+        }
+        .card {
+            box-shadow: none !important;
+            border: none !important;
+        }
+        .foto-thumb {
+            width: 45px;
+            height: 45px;
+        }
+    }
+</style>
+
+<?php $absenLink = base_url('kegiatanweb/absen/' . $kegiatan['kode_unik']); ?>
+
+<div class="container-fluid px-0">
+    <!-- KOP CETAK KHUSUS PRINT -->
+    <div class="print-header">
+        <h5 class="fw-bold mb-1">PEMERINTAH KABUPATEN POLEWALI MANDAR</h5>
+        <h6 class="fw-bold mb-1">DAFTAR HADIR KEGIATAN: <?= esc(strtoupper($kegiatan['nama_kegiatan'])) ?></h6>
+        <div class="small">
+            Hari/Tanggal: <?= date('d M Y', strtotime($kegiatan['tanggal'])) ?> |
+            Waktu: <?= substr($kegiatan['jam_mulai'], 0, 5) ?> - <?= substr($kegiatan['jam_selesai'], 0, 5) ?> WITA
+            <?= !empty($kegiatan['nama_lokasi']) ? ' | Lokasi: ' . esc($kegiatan['nama_lokasi']) : '' ?>
+        </div>
+    </div>
+
+    <!-- HEADER CARD -->
+    <div class="card shadow-sm border-0 rounded-4 mb-3 no-print">
+        <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div>
+                <div class="d-flex align-items-center gap-2">
+                    <span class="badge bg-info text-dark"><?= esc($kegiatan['kategori']) ?></span>
+                    <span class="badge <?= $kegiatan['status_aktif'] ? 'bg-success' : 'bg-danger' ?>">
+                        <?= $kegiatan['status_aktif'] ? 'Link Dibuka' : 'Link Ditutup' ?>
+                    </span>
+                </div>
+                <h5 class="fw-bold mb-0 mt-1"><?= esc($kegiatan['nama_kegiatan']) ?></h5>
+                <div class="text-muted small mt-1">
+                    <i class="far fa-calendar-alt me-1"></i><?= date('d M Y', strtotime($kegiatan['tanggal'])) ?>
+                    &nbsp;|&nbsp; <i class="far fa-clock me-1"></i><?= substr($kegiatan['jam_mulai'], 0, 5) ?> - <?= substr($kegiatan['jam_selesai'], 0, 5) ?> WITA
+                    <?= !empty($kegiatan['nama_lokasi']) ? '&nbsp;|&nbsp; <i class="fas fa-map-marker-alt text-danger me-1"></i>' . esc($kegiatan['nama_lokasi']) : '' ?>
+                </div>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+                <button type="button" onclick="copyLinkText('<?= esc($absenLink) ?>')" class="btn btn-dark btn-sm rounded-pill px-3">
+                    <i class="fas fa-link me-1"></i> Salin Link
+                </button>
+                <a href="<?= base_url('kegiatan/export_excel/' . $kegiatan['id_kegiatan'] . (!empty($filter_opd) ? '?id_opd=' . $filter_opd : '')) ?>" class="btn btn-success btn-sm rounded-pill px-3">
+                    <i class="fas fa-file-excel me-1"></i> Export Excel
+                </a>
+                <button type="button" onclick="window.print()" class="btn btn-primary btn-sm rounded-pill px-3">
+                    <i class="fas fa-print me-1"></i> Cetak / PDF
+                </button>
+                <a href="<?= base_url('kegiatan') ?>" class="btn btn-secondary btn-sm rounded-pill px-3">
+                    <i class="fas fa-arrow-left me-1"></i> Kembali
+                </a>
+            </div>
+        </div>
+
+        <div class="card-body">
+            <?php if (session()->getFlashdata('success')): ?>
+                <div class="alert alert-success alert-dismissible fade show rounded-3 mb-3">
+                    <i class="fas fa-check-circle me-2"></i><?= esc(session()->getFlashdata('success')) ?>
+                    <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                </div>
+            <?php endif; ?>
+
+            <!-- STAT ROW -->
+            <div class="row g-3 mb-3">
+                <div class="col-md-4">
+                    <div class="p-3 rounded-3 bg-primary bg-opacity-10 d-flex justify-content-between align-items-center">
+                        <div>
+                            <div class="small text-primary fw-bold">Total Peserta Hadir</div>
+                            <h3 class="fw-bold mb-0 text-dark"><?= count($peserta) ?> Orang</h3>
+                        </div>
+                        <i class="fas fa-user-check fs-2 text-primary opacity-50"></i>
+                    </div>
+                </div>
+                <div class="col-md-4">
+                    <div class="p-3 rounded-3 bg-success bg-opacity-10 d-flex justify-content-between align-items-center">
+                        <div>
+                            <div class="small text-success fw-bold">Jumlah OPD Terwakili</div>
+                            <h3 class="fw-bold mb-0 text-dark"><?= count($rekap_opd) ?> OPD</h3>
+                        </div>
+                        <i class="fas fa-building fs-2 text-success opacity-50"></i>
+                    </div>
+                </div>
+                <div class="col-md-4">
+                    <div class="p-3 rounded-3 bg-info bg-opacity-10 d-flex justify-content-between align-items-center">
+                        <div>
+                            <div class="small text-info fw-bold">Efisiensi Foto Terkompresi</div>
+                            <h5 class="fw-bold mb-0 text-dark">
+                                <?= $total_foto ?> Foto
+                                <span class="small text-muted fw-normal">(<?= $total_foto > 0 ? round($total_kb / $total_foto) : 0 ?> KB/foto)</span>
+                            </h5>
+                        </div>
+                        <i class="fas fa-compress-arrows-alt fs-2 text-info opacity-50"></i>
+                    </div>
+                </div>
+            </div>
+
+            <!-- FILTER FORM -->
+            <form action="" method="GET" class="row g-2 align-items-center mb-3">
+                <?php if (in_array($level, ['Superadmin', 'kabupaten']) || (int)$kegiatan['id_opd_penyelenggara'] === (int)$id_opd_admin): ?>
+                    <div class="col-md-5">
+                        <select name="id_opd" class="form-select form-select-sm bg-light border-0" onchange="this.form.submit()">
+                            <option value="">-- Semua OPD / Unit Kerja --</option>
+                            <?php foreach ($list_opd as $o): ?>
+                                <option value="<?= $o['id_opd'] ?>" <?= ($filter_opd == $o['id_opd']) ? 'selected' : '' ?>>
+                                    <?= esc($o['nama_opd']) ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                <?php endif; ?>
+                <div class="col-md-5">
+                    <div class="input-group input-group-sm">
+                        <input type="text" name="q" value="<?= esc($search) ?>" class="form-control bg-light border-0" placeholder="Cari Nama, NIP, atau OPD...">
+                        <button class="btn btn-primary" type="submit"><i class="fas fa-search"></i></button>
+                        <?php if (!empty($search) || !empty($filter_opd)): ?>
+                            <a href="<?= base_url('kegiatan/rekap/' . $kegiatan['id_kegiatan']) ?>" class="btn btn-outline-secondary">Reset</a>
+                        <?php endif; ?>
+                    </div>
+                </div>
+            </form>
+
+            <!-- REKAP PER OPD CHIPS -->
+            <?php if (!empty($rekap_opd)): ?>
+                <div class="d-flex flex-wrap gap-1">
+                    <?php foreach ($rekap_opd as $ro): ?>
+                        <span class="badge bg-light text-dark border px-2 py-1" style="font-size: 0.72rem;">
+                            <?= esc($ro['nama_opd']) ?>: <strong class="text-primary"><?= (int)$ro['jumlah'] ?></strong>
+                        </span>
+                    <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
+        </div>
+    </div>
+
+    <!-- TABLE DAFTAR HADIR -->
+    <div class="card shadow-sm border-0 rounded-4">
+        <div class="card-body">
+            <div class="table-responsive">
+                <table class="table table-hover table-bordered align-middle">
+                    <thead class="bg-light text-center">
+                        <tr>
+                            <th width="4%">No</th>
+                            <th>Nama & NIP</th>
+                            <th>OPD / Unit Kerja</th>
+                            <th width="13%">Jam Absen</th>
+                            <th>Lokasi & Titik Koordinat</th>
+                            <th width="10%">Foto Bukti</th>
+                            <th width="6%" class="no-print">Aksi</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php if (empty($peserta)): ?>
+                            <tr>
+                                <td colspan="7" class="text-center py-5 text-muted">
+                                    Belum ada peserta yang mengisi daftar hadir untuk kegiatan ini.
+                                </td>
+                            </tr>
+                        <?php else: ?>
+                            <?php $no = 1; foreach ($peserta as $p): ?>
+                                <tr>
+                                    <td class="text-center fw-bold"><?= $no++ ?></td>
+                                    <td>
+                                        <div class="fw-bold text-dark"><?= esc($p['nama_lengkap']) ?></div>
+                                        <div class="small text-muted font-monospace">NIP: <?= esc($p['nip']) ?></div>
+                                        <?php if (!empty($p['jabatan'])): ?>
+                                            <div class="text-muted" style="font-size: 0.72rem;"><?= esc($p['jabatan']) ?></div>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td>
+                                        <span class="small fw-semibold text-dark"><?= esc($p['nama_opd']) ?></span>
+                                    </td>
+                                    <td class="text-center">
+                                        <span class="badge bg-success bg-opacity-10 text-success px-2 py-1 fw-bold">
+                                            <i class="far fa-clock me-1"></i><?= date('H:i:s', strtotime($p['jam_absen'])) ?>
+                                        </span>
+                                        <div class="text-muted mt-1" style="font-size: 0.7rem;"><?= date('d/m/Y', strtotime($p['jam_absen'])) ?></div>
+                                    </td>
+                                    <td>
+                                        <div class="small text-dark fw-semibold"><?= esc($p['alamat_lokasi'] ?: '-') ?></div>
+                                        <?php if (!empty($p['latitude']) && !empty($p['longitude'])): ?>
+                                            <div class="small mt-1">
+                                                <a href="https://maps.google.com/?q=<?= esc($p['latitude']) ?>,<?= esc($p['longitude']) ?>" target="_blank" class="text-decoration-none text-primary font-monospace" style="font-size: 0.72rem;">
+                                                    <i class="fas fa-map-marker-alt text-danger me-1"></i><?= esc($p['latitude']) ?>, <?= esc($p['longitude']) ?>
+                                                </a>
+                                                <?php if ($p['jarak_meter'] !== null): ?>
+                                                    <span class="badge bg-light text-muted border ms-1" style="font-size: 0.65rem;">Jarak: <?= (int)$p['jarak_meter'] ?>m</span>
+                                                <?php endif; ?>
+                                            </div>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td class="text-center">
+                                        <?php if (!empty($p['foto_path'])): ?>
+                                            <img src="<?= base_url($p['foto_path']) ?>"
+                                                 class="foto-thumb"
+                                                 alt="Foto"
+                                                 onclick="showFotoModal('<?= base_url($p['foto_path']) ?>', '<?= esc(addslashes($p['nama_lengkap'])) ?>', '<?= esc($p['nip']) ?>', '<?= esc(addslashes($p['alamat_lokasi'])) ?>', '<?= (int)$p['foto_size_kb'] ?> KB')">
+                                            <div class="text-muted mt-1 no-print" style="font-size: 0.65rem;"><?= (int)$p['foto_size_kb'] ?> KB</div>
+                                        <?php else: ?>
+                                            <span class="text-muted small">-</span>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td class="text-center no-print">
+                                        <a href="<?= base_url('kegiatan/hapus_absen/' . $p['id_absensi']) ?>"
+                                           onclick="return confirm('Hapus kehadiran atas nama <?= esc(addslashes($p['nama_lengkap'])) ?>?')"
+                                           class="btn btn-outline-danger btn-sm rounded-circle" title="Hapus Data">
+                                            <i class="fas fa-trash-alt"></i>
+                                        </a>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                        <?php endif; ?>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- MODAL LIGHTBOX FOTO -->
+<div class="modal fade" id="modalFotoZoom" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg rounded-4 overflow-hidden">
+            <div class="modal-header border-0 bg-dark text-white py-2 px-3">
+                <h6 class="modal-title fw-bold mb-0" id="zoomNama">Foto Kehadiran</h6>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body p-0 bg-black text-center">
+                <img id="zoomImg" src="" class="img-fluid w-100" style="max-height: 75vh; object-fit: contain;">
+            </div>
+            <div class="modal-footer border-0 bg-light py-2 px-3 d-flex justify-content-between small">
+                <span id="zoomMeta" class="text-muted"></span>
+                <span id="zoomSize" class="badge bg-success"></span>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+<script>
+    function showFotoModal(src, nama, nip, lokasi, sizeKb) {
+        document.getElementById('zoomImg').src = src;
+        document.getElementById('zoomNama').textContent = nama + ' (' + nip + ')';
+        document.getElementById('zoomMeta').textContent = lokasi;
+        document.getElementById('zoomSize').textContent = 'Ukuran Terkompresi: ' + sizeKb;
+        new bootstrap.Modal(document.getElementById('modalFotoZoom')).show();
+    }
+
+    function copyLinkText(url) {
+        if (navigator.clipboard) {
+            navigator.clipboard.writeText(url);
+        }
+        Swal.fire({
+            icon: 'success',
+            title: 'Link Absen Disalin!',
+            text: url,
+            timer: 1800,
+            showConfirmButton: false
+        });
+    }
+</script>
+
+<?= $this->endSection() ?>

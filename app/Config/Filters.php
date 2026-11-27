@@ -72,6 +72,8 @@ class Filters extends BaseFilters
                     'cron/*',           // Eksekusi otomatis Cron Job
                     'apelweb',          // Web Check-in Apel
                     'apelweb/*',
+                    'kegiatanweb',      // Web Check-in Kegiatan Khusus / Hari Libur
+                    'kegiatanweb/*',
                     'privacy-policy',
                     'privacy-policy/*',
                     'privacy',

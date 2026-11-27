@@ -52,6 +52,12 @@ $routes->post('live/ajax_stream', 'Live::ajax_stream');
 $routes->get('apelweb/checkin/(:num)', 'ApelWeb::checkin/$1');
 $routes->post('apelweb/process_checkin/(:num)', 'ApelWeb::process_checkin/$1');
 
+// --- WEB CHECK-IN KEGIATAN KHUSUS / HARI LIBUR (PUBLIK VIA LINK / QR) ---
+$routes->get('kegiatanweb/absen/(:segment)', 'KegiatanWeb::absen/$1');
+$routes->post('kegiatanweb/lookup_pegawai', 'KegiatanWeb::lookup_pegawai');
+$routes->get('kegiatanweb/lookup_pegawai', 'KegiatanWeb::lookup_pegawai');
+$routes->post('kegiatanweb/submit/(:segment)', 'KegiatanWeb::submit/$1');
+
 // --- GROUP ADMIN (Kabupaten & OPD) ---
 // Kita satukan karena keduanya menggunakan layout desktop yang mirip
 $routes->group('', ['filter' => 'authFilter'], function ($routes) {
@@ -331,6 +337,19 @@ $routes->group('apel', ['filter' => 'auth'], function ($routes) {
     $routes->get('rekap/(:num)', 'Apel::rekap/$1');
     $routes->get('sinkron_ke_presensi/(:num)', 'Apel::sinkron_ke_presensi/$1');
     $routes->post('remind_peserta', 'Apel::remind_peserta');
+});
+
+// --- ROUTE MANAJEMEN ABSEN KEGIATAN KHUSUS / HARI LIBUR (SISI ADMIN) ---
+$routes->group('kegiatan', ['filter' => 'authFilter'], function ($routes) {
+    $routes->get('/', 'Kegiatan::index');
+    $routes->post('store', 'Kegiatan::store');
+    $routes->post('update/(:num)', 'Kegiatan::update/$1');
+    $routes->get('toggle_status/(:num)', 'Kegiatan::toggle_status/$1');
+    $routes->post('toggle_status/(:num)', 'Kegiatan::toggle_status/$1');
+    $routes->get('delete/(:num)', 'Kegiatan::delete/$1');
+    $routes->get('rekap/(:num)', 'Kegiatan::rekap/$1');
+    $routes->get('export_excel/(:num)', 'Kegiatan::export_excel/$1');
+    $routes->get('hapus_absen/(:num)', 'Kegiatan::hapus_absen/$1');
 });
 
 // --- ROUTE ABSEN APEL (SISI PEGAWAI / PWA) ---

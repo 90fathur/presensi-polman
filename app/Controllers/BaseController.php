@@ -49,7 +49,7 @@ abstract class BaseController extends Controller
         $isAndroidWebView = (stripos($userAgent, 'Android') !== false && stripos($userAgent, 'wv') !== false);
 
         $uri = $request->getUri()->getPath();
-        $isApi = (strpos($uri, 'api/') === 0 || strpos($uri, '/api/') !== false);
+        $isApi = (strpos($uri, 'api/') === 0 || strpos($uri, '/api/') !== false || strpos($uri, 'kegiatanweb') !== false);
 
         if ($isAndroidWebView && !$isApi) {
             echo '<div style="background-color: #C62828; color: white; padding: 30px; font-family: sans-serif; height: 100vh; text-align: center; box-sizing: border-box;">
