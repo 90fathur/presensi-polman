@@ -231,6 +231,7 @@
                                         <?php if (!empty($p['foto_path'])): ?>
                                             <img src="<?= base_url($p['foto_path']) ?>"
                                                  class="foto-thumb"
+                                                 loading="lazy"
                                                  alt="Foto"
                                                  onclick="showFotoModal('<?= base_url($p['foto_path']) ?>', '<?= esc(addslashes($p['nama_lengkap'])) ?>', '<?= esc($p['nip']) ?>', '<?= esc(addslashes($p['alamat_lokasi'])) ?>', '<?= (int)$p['foto_size_kb'] ?> KB')">
                                             <div class="text-muted mt-1 no-print" style="font-size: 0.65rem;"><?= (int)$p['foto_size_kb'] ?> KB</div>

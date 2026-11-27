@@ -592,13 +592,12 @@
                     }
                 }, 150);
 
-                // Reverse Geocoding (OpenStreetMap Nominatim)
-                fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`)
+                // Reverse Geocoding via Cache Server (Tahan beban ribuan user bersamaan di 1 lokasi)
+                fetch(`<?= base_url('kegiatanweb/reverse_geocode') ?>?lat=${lat}&lon=${lng}&fallback=${encodeURIComponent(currentAddressName)}`)
                     .then(r => r.json())
                     .then(d => {
-                        if (d && d.display_name) {
-                            const parts = d.display_name.split(',').slice(0, 4).map(s => s.trim());
-                            currentAddressName = parts.join(', ');
+                        if (d && d.address) {
+                            currentAddressName = d.address;
                         }
                         $('#alamat_lokasi').val(currentAddressName);
                         $('#alamatText').html(`<i class="fas fa-road me-1"></i><b>${currentAddressName}</b>`);

@@ -54,6 +54,7 @@ $routes->post('apelweb/process_checkin/(:num)', 'ApelWeb::process_checkin/$1');
 
 // --- WEB CHECK-IN KEGIATAN KHUSUS / HARI LIBUR (PUBLIK VIA LINK / QR) ---
 $routes->get('kegiatanweb/absen/(:segment)', 'KegiatanWeb::absen/$1');
+$routes->get('kegiatanweb/reverse_geocode', 'KegiatanWeb::reverse_geocode');
 $routes->post('kegiatanweb/lookup_pegawai', 'KegiatanWeb::lookup_pegawai');
 $routes->get('kegiatanweb/lookup_pegawai', 'KegiatanWeb::lookup_pegawai');
 $routes->post('kegiatanweb/submit/(:segment)', 'KegiatanWeb::submit/$1');

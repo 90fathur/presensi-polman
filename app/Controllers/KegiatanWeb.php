@@ -12,7 +12,6 @@ class KegiatanWeb extends BaseController
     {
         date_default_timezone_set('Asia/Makassar');
         $this->db = \Config\Database::connect();
-        KegiatanModel::ensureTables();
     }
 
     /**
@@ -20,6 +19,8 @@ class KegiatanWeb extends BaseController
      */
     public function absen($kode_unik)
     {
+        KegiatanModel::ensureTables();
+
         $kegiatan = $this->db->table('kegiatan_khusus k')
             ->select('k.*, o.nama_opd as opd_penyelenggara')
             ->join('opd o', 'o.id_opd = k.id_opd_penyelenggara', 'left')
@@ -33,7 +34,9 @@ class KegiatanWeb extends BaseController
             ]);
         }
 
-        $list_opd = $this->db->table('opd')->orderBy('nama_opd', 'ASC')->get()->getResultArray();
+        $list_opd = ((int)$kegiatan['izinkan_manual'] === 1)
+            ? $this->db->table('opd')->orderBy('nama_opd', 'ASC')->get()->getResultArray()
+            : [];
         $total_hadir = $this->db->table('kegiatan_absensi')->where('id_kegiatan', $kegiatan['id_kegiatan'])->countAllResults();
 
         return view('kegiatan_web_absen', [
@@ -41,6 +44,63 @@ class KegiatanWeb extends BaseController
             'list_opd'    => $list_opd,
             'total_hadir' => $total_hadir,
         ]);
+    }
+
+    /**
+     * Reverse Geocoding Server-Side dengan Grid Cache (~110m)
+     * Melindungi dari rate-limit Nominatim saat ribuan pegawai absen bersamaan di 1 lokasi acara.
+     */
+    public function reverse_geocode()
+    {
+        $lat = (float)$this->request->getGet('lat');
+        $lng = (float)$this->request->getGet('lon');
+        $fallback = trim((string)$this->request->getGet('fallback')) ?: 'Lokasi GPS';
+
+        if (!$lat || !$lng) {
+            return $this->response->setJSON(['address' => $fallback, 'cached' => false]);
+        }
+
+        // Bulatkan ke 3 desimal (~110 meter grid) agar ribuan peserta di lokasi acara memakai 1 cache
+        $latKey = number_format($lat, 3, '.', '');
+        $lngKey = number_format($lng, 3, '.', '');
+        $cacheDir = WRITEPATH . 'cache/';
+        $cacheFile = $cacheDir . "geo_{$latKey}_{$lngKey}.json";
+
+        if (is_file($cacheFile) && (time() - filemtime($cacheFile)) < 604800) {
+            $cachedData = json_decode((string)@file_get_contents($cacheFile), true);
+            if (!empty($cachedData['address'])) {
+                return $this->response->setJSON(['address' => $cachedData['address'], 'cached' => true]);
+            }
+        }
+
+        $address = $fallback;
+        try {
+            $ch = curl_init("https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat={$latKey}&lon={$lngKey}&accept-language=id");
+            curl_setopt_array($ch, [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_TIMEOUT        => 2,
+                CURLOPT_CONNECTTIMEOUT => 2,
+                CURLOPT_USERAGENT      => 'PresensiPolman/2.0 (https://presensi.polmankab.go.id)',
+                CURLOPT_SSL_VERIFYPEER => false,
+            ]);
+            $resp = curl_exec($ch);
+            $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+
+            if ($httpCode === 200 && $resp) {
+                $json = json_decode($resp, true);
+                if (!empty($json['display_name'])) {
+                    $parts = array_slice(array_map('trim', explode(',', $json['display_name'])), 0, 4);
+                    $address = implode(', ', array_filter($parts));
+                    if (!is_dir($cacheDir)) @mkdir($cacheDir, 0755, true);
+                    @file_put_contents($cacheFile, json_encode(['address' => $address]));
+                }
+            }
+        } catch (\Throwable $e) {
+            // Gunakan fallback agar tidak memblokir UI pegawai
+        }
+
+        return $this->response->setJSON(['address' => $address, 'cached' => false]);
     }
 
     /**
@@ -53,7 +113,7 @@ class KegiatanWeb extends BaseController
             return $this->response->setJSON(['status' => 'empty', 'data' => []]);
         }
 
-        // Prioritaskan exact NIP match dulu
+        // Prioritaskan exact NIP match dulu (Memanfaatkan B-Tree Index pada nip)
         $exact = $this->db->table('pegawai p')
             ->select('p.id_pegawai, p.nip, p.nama_lengkap, p.jabatan, p.id_opd, o.nama_opd')
             ->join('opd o', 'o.id_opd = p.id_opd', 'left')
@@ -69,14 +129,18 @@ class KegiatanWeb extends BaseController
             ]);
         }
 
-        // Cari kemiripan NIP atau Nama (maks 8 hasil agar ringan & cepat)
-        $matches = $this->db->table('pegawai p')
+        // Jika input berupa angka NIP, gunakan prefix match ('after') agar indeks nip bekerja optimal
+        $builder = $this->db->table('pegawai p')
             ->select('p.id_pegawai, p.nip, p.nama_lengkap, p.jabatan, p.id_opd, o.nama_opd')
-            ->join('opd o', 'o.id_opd = p.id_opd', 'left')
-            ->groupStart()
-                ->like('p.nip', $q)
-                ->orLike('p.nama_lengkap', $q)
-            ->groupEnd()
+            ->join('opd o', 'o.id_opd = p.id_opd', 'left');
+
+        if (ctype_digit($q)) {
+            $builder->like('p.nip', $q, 'after');
+        } else {
+            $builder->like('p.nama_lengkap', $q);
+        }
+
+        $matches = $builder
             ->orderBy('p.nama_lengkap', 'ASC')
             ->limit(8)
             ->get()
@@ -214,6 +278,7 @@ class KegiatanWeb extends BaseController
         // Proses Upload & Kompresi Foto (Cerdas & Ringan!)
         $foto_path = null;
         $foto_size_kb = null;
+        $targetAbsPath = null;
         $fotoFile = $this->request->getFile('foto');
         $fotoBase64 = $this->request->getPost('foto_base64');
         $hasWatermarkClient = ($this->request->getPost('has_watermark') === '1');
@@ -278,27 +343,38 @@ class KegiatanWeb extends BaseController
             ]);
         }
 
-        // Simpan ke tabel kegiatan_absensi
-        $this->db->table('kegiatan_absensi')->insert([
-            'id_kegiatan'   => $kegiatan['id_kegiatan'],
-            'id_pegawai'    => $id_pegawai,
-            'nip'           => $nip,
-            'nama_lengkap'  => $nama_final,
-            'id_opd'        => $id_opd_final,
-            'nama_opd'      => $nama_opd_final,
-            'jabatan'       => $jabatan_final,
-            'no_hp'         => $no_hp ?: null,
-            'jam_absen'     => $jamSekarang,
-            'latitude'      => $lat,
-            'longitude'     => $lng,
-            'alamat_lokasi' => $alamat_lokasi ?: ($kegiatan['nama_lokasi'] ?: "Koordinat: {$lat}, {$lng}"),
-            'jarak_meter'   => $jarak,
-            'foto_path'     => $foto_path,
-            'foto_size_kb'  => $foto_size_kb,
-            'device_info'   => substr((string)$this->request->getUserAgent()->getAgentString(), 0, 250),
-            'catatan'       => $catatan ?: null,
-            'created_at'    => $jamSekarang,
-        ]);
+        // Simpan ke tabel kegiatan_absensi (aman terhadap double-submit / race condition)
+        try {
+            $this->db->table('kegiatan_absensi')->insert([
+                'id_kegiatan'   => $kegiatan['id_kegiatan'],
+                'id_pegawai'    => $id_pegawai,
+                'nip'           => $nip,
+                'nama_lengkap'  => $nama_final,
+                'id_opd'        => $id_opd_final,
+                'nama_opd'      => $nama_opd_final,
+                'jabatan'       => $jabatan_final,
+                'no_hp'         => $no_hp ?: null,
+                'jam_absen'     => $jamSekarang,
+                'latitude'      => $lat,
+                'longitude'     => $lng,
+                'alamat_lokasi' => $alamat_lokasi ?: ($kegiatan['nama_lokasi'] ?: "Koordinat: {$lat}, {$lng}"),
+                'jarak_meter'   => $jarak,
+                'foto_path'     => $foto_path,
+                'foto_size_kb'  => $foto_size_kb,
+                'device_info'   => substr((string)$this->request->getUserAgent()->getAgentString(), 0, 250),
+                'catatan'       => $catatan ?: null,
+                'created_at'    => $jamSekarang,
+            ]);
+        } catch (\Throwable $e) {
+            // Bersihkan file foto yatim jika insert gagal (misal duplikat klik bersamaan)
+            if ($targetAbsPath && is_file($targetAbsPath)) {
+                @unlink($targetAbsPath);
+            }
+            return $this->response->setJSON([
+                'status'  => 'error',
+                'message' => "NIP {$nip} ({$nama_final}) sudah tercatat hadir pada kegiatan ini."
+            ]);
+        }
 
         // Set Cookie Anti-Titip Absen jika aktif
         if ((int)$kegiatan['lock_device'] === 1) {
