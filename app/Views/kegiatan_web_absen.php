@@ -243,6 +243,52 @@
                     <h6 class="fw-bold mb-1">Absensi Telah Ditutup</h6>
                     <p class="small mb-0">Admin telah menutup link absensi untuk kegiatan ini.</p>
                 </div>
+            <?php elseif (($time_status ?? 'open') === 'not_started'): ?>
+                <div class="alert alert-warning border-warning rounded-4 text-center py-4 px-3">
+                    <i class="fas fa-hourglass-half fs-1 mb-2 d-block text-warning"></i>
+                    <h6 class="fw-bold text-dark mb-1">Belum Waktunya Absen</h6>
+                    <p class="small text-dark mb-3">
+                        Absensi kegiatan ini baru akan dibuka pada:<br>
+                        <strong><?= date('d M Y', strtotime($kegiatan['tanggal'])) ?> pukul <?= substr($kegiatan['jam_mulai'], 0, 5) ?> WITA</strong>
+                    </p>
+                    <div class="bg-white rounded-3 p-2 border d-inline-block px-4 shadow-sm">
+                        <div class="text-muted" style="font-size: 10.5px;">Dibuka dalam:</div>
+                        <div class="fw-bold text-primary fs-5 font-monospace" id="countdownTimer">--:--:--</div>
+                    </div>
+                    <div class="small text-muted mt-3" style="font-size: 11px;">
+                        Halaman ini akan terbuka otomatis saat waktu absen dimulai.
+                    </div>
+                </div>
+                <script>
+                    (function() {
+                        const targetMs = <?= (int)($start_ts ?? time()) ?> * 1000;
+                        const el = document.getElementById('countdownTimer');
+                        function tick() {
+                            const diff = targetMs - Date.now();
+                            if (diff <= 0) {
+                                el.textContent = 'Membuka...';
+                                location.reload();
+                                return;
+                            }
+                            const d = Math.floor(diff / 86400000);
+                            const h = Math.floor((diff % 86400000) / 3600000);
+                            const m = Math.floor((diff % 3600000) / 60000);
+                            const s = Math.floor((diff % 60000) / 1000);
+                            const pad = n => String(n).padStart(2, '0');
+                            el.textContent = (d > 0 ? d + ' hari ' : '') + pad(h) + ':' + pad(m) + ':' + pad(s);
+                        }
+                        tick();
+                        setInterval(tick, 1000);
+                    })();
+                </script>
+            <?php elseif (($time_status ?? 'open') === 'ended'): ?>
+                <div class="alert alert-danger rounded-4 text-center py-4 px-3">
+                    <i class="fas fa-clock fs-1 mb-2 d-block"></i>
+                    <h6 class="fw-bold mb-1">Waktu Absensi Telah Berakhir</h6>
+                    <p class="small mb-0">
+                        Batas waktu absensi kegiatan ini berakhir pada <strong><?= date('d M Y', strtotime($kegiatan['tanggal'])) ?> pukul <?= substr($kegiatan['jam_selesai'], 0, 5) ?> WITA</strong>.
+                    </p>
+                </div>
             <?php else: ?>
                 <!-- FORM ABSEN -->
                 <form id="formAbsenKegiatan" enctype="multipart/form-data">
@@ -443,7 +489,9 @@
         let currentAddressName = <?= json_encode($kegiatan['nama_lokasi'] ?: 'Lokasi GPS') ?>;
 
         $(document).ready(function() {
-            detectGpsLocation();
+            if (document.getElementById('formAbsenKegiatan')) {
+                detectGpsLocation();
+            }
         });
 
         // -------------------------------------------------------------

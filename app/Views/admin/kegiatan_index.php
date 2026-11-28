@@ -169,6 +169,19 @@
                                     <td>
                                         <div class="small fw-bold text-dark"><i class="far fa-calendar-alt text-primary me-1"></i> <?= date('d M Y', strtotime($k['tanggal'])) ?></div>
                                         <div class="small text-muted"><i class="far fa-clock me-1"></i> <?= substr($k['jam_mulai'], 0, 5) ?> - <?= substr($k['jam_selesai'], 0, 5) ?> WITA</div>
+                                        <?php
+                                            $kStart = strtotime($k['tanggal'] . ' ' . substr($k['jam_mulai'] ?: '00:00', 0, 5) . ':00');
+                                            $kEnd   = strtotime($k['tanggal'] . ' ' . substr($k['jam_selesai'] ?: '23:59', 0, 5) . ':59');
+                                            if ($kEnd < $kStart) $kEnd = strtotime($k['tanggal'] . ' ' . substr($k['jam_selesai'], 0, 5) . ':59 +1 day');
+                                            $kNow = time();
+                                        ?>
+                                        <?php if ($kNow < $kStart): ?>
+                                            <span class="badge bg-warning bg-opacity-25 text-dark mt-1" style="font-size: 0.65rem;"><i class="fas fa-hourglass-start me-1"></i>Belum Dimulai (Menolak Absen)</span>
+                                        <?php elseif ($kNow > $kEnd): ?>
+                                            <span class="badge bg-secondary bg-opacity-25 text-dark mt-1" style="font-size: 0.65rem;"><i class="fas fa-flag-checkered me-1"></i>Waktu Berakhir</span>
+                                        <?php else: ?>
+                                            <span class="badge bg-success bg-opacity-15 text-success mt-1" style="font-size: 0.65rem;"><i class="fas fa-circle me-1" style="font-size: 0.5rem;"></i>Sedang Berlangsung</span>
+                                        <?php endif; ?>
                                     </td>
                                     <td>
                                         <div class="small fw-semibold text-dark text-truncate" style="max-width: 220px;" title="<?= esc($k['nama_lokasi']) ?>">

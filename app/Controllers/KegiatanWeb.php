@@ -39,11 +39,64 @@ class KegiatanWeb extends BaseController
             : [];
         $total_hadir = $this->db->table('kegiatan_absensi')->where('id_kegiatan', $kegiatan['id_kegiatan'])->countAllResults();
 
+        $window = $this->evaluateTimeWindow($kegiatan);
+
         return view('kegiatan_web_absen', [
             'kegiatan'    => $kegiatan,
             'list_opd'    => $list_opd,
             'total_hadir' => $total_hadir,
+            'time_status' => $window['status'],   // 'open' | 'not_started' | 'ended'
+            'time_msg'    => $window['message'],
+            'start_ts'    => $window['start_ts'],
+            'end_ts'      => $window['end_ts'],
         ]);
+    }
+
+    /**
+     * Evaluasi jendela waktu pelaksanaan kegiatan (tanggal + jam_mulai s.d. jam_selesai)
+     */
+    private function evaluateTimeWindow(array $kegiatan): array
+    {
+        $tanggal = $kegiatan['tanggal'];
+        $jamMulai = substr((string)($kegiatan['jam_mulai'] ?: '00:00'), 0, 5) . ':00';
+        $jamSelesai = substr((string)($kegiatan['jam_selesai'] ?: '23:59'), 0, 5) . ':59';
+
+        $startTs = strtotime("{$tanggal} {$jamMulai}");
+        $endTs   = strtotime("{$tanggal} {$jamSelesai}");
+        if ($endTs < $startTs) {
+            // Jika melewati tengah malam (misal 22:00 - 02:00)
+            $endTs = strtotime("{$tanggal} {$jamSelesai} +1 day");
+        }
+
+        $nowTs = time();
+        $tglLabel = date('d M Y', strtotime($tanggal));
+        $mulaiLabel = substr($jamMulai, 0, 5);
+        $selesaiLabel = substr($jamSelesai, 0, 5);
+
+        if ($nowTs < $startTs) {
+            return [
+                'status'   => 'not_started',
+                'message'  => "Belum waktunya absen! Absensi baru dibuka pada {$tglLabel} pukul {$mulaiLabel} WITA.",
+                'start_ts' => $startTs,
+                'end_ts'   => $endTs,
+            ];
+        }
+
+        if ($nowTs > $endTs) {
+            return [
+                'status'   => 'ended',
+                'message'  => "Waktu absensi telah berakhir pada {$tglLabel} pukul {$selesaiLabel} WITA.",
+                'start_ts' => $startTs,
+                'end_ts'   => $endTs,
+            ];
+        }
+
+        return [
+            'status'   => 'open',
+            'message'  => 'Absensi sedang dibuka.',
+            'start_ts' => $startTs,
+            'end_ts'   => $endTs,
+        ];
     }
 
     /**
@@ -166,12 +219,12 @@ class KegiatanWeb extends BaseController
             return $this->response->setJSON(['status' => 'error', 'message' => 'Mohon maaf, link absensi untuk kegiatan ini sudah ditutup oleh Admin.']);
         }
 
-        // Cek Tanggal Kegiatan (opsional: izinkan hanya pada tanggal kegiatan)
-        $today = date('Y-m-d');
-        if ($today !== $kegiatan['tanggal']) {
+        // Cek Tanggal DAN Jam Pelaksanaan Kegiatan (Penolakan ketat jika belum mulai atau sudah berakhir)
+        $window = $this->evaluateTimeWindow($kegiatan);
+        if ($window['status'] !== 'open') {
             return $this->response->setJSON([
                 'status'  => 'error',
-                'message' => 'Absensi hanya dibuka pada tanggal kegiatan: ' . date('d M Y', strtotime($kegiatan['tanggal'])) . '.'
+                'message' => $window['message'],
             ]);
         }
 
