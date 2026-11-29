@@ -457,6 +457,10 @@
                         <img id="rcFotoImg" src="" class="img-fluid rounded-4 shadow-sm border" style="max-height: 280px;">
                     </div>
 
+                    <div id="rcApelBadge" style="display:none;" class="alert alert-success py-2 small rounded-3 mb-2 fw-semibold">
+                        <i class="fas fa-check-double me-1"></i> Otomatis tercatat di Presensi Harian dengan predikat <b>Hadir (Apel)</b>!
+                    </div>
+
                     <div class="alert alert-info py-2 small rounded-3 mb-0">
                         <i class="fas fa-camera me-1"></i> Silakan screenshot halaman ini sebagai bukti kehadiran Anda.
                     </div>
@@ -854,6 +858,10 @@
                         if (r.foto_url) {
                             $('#rcFotoImg').attr('src', r.foto_url);
                             $('#rcFotoBox').show();
+                        }
+
+                        if (r.synced_apel) {
+                            $('#rcApelBadge').show();
                         }
 
                         $('#formAbsenKegiatan').slideUp(250, function() {

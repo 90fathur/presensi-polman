@@ -24,6 +24,7 @@ class KegiatanModel extends Model
         'wajib_foto',
         'lock_device',
         'izinkan_manual',
+        'sinkron_presensi',
         'id_opd_penyelenggara',
         'dibuat_oleh',
         'status_aktif',
@@ -55,6 +56,7 @@ class KegiatanModel extends Model
                 `wajib_foto` TINYINT(1) NOT NULL DEFAULT 1,
                 `lock_device` TINYINT(1) NOT NULL DEFAULT 1,
                 `izinkan_manual` TINYINT(1) NOT NULL DEFAULT 1,
+                `sinkron_presensi` TINYINT(1) NOT NULL DEFAULT 0,
                 `id_opd_penyelenggara` INT(11) UNSIGNED NULL,
                 `dibuat_oleh` INT(11) UNSIGNED NULL,
                 `status_aktif` TINYINT(1) NOT NULL DEFAULT 1,
@@ -95,6 +97,153 @@ class KegiatanModel extends Model
                 CONSTRAINT `fk_kegiatan_absensi_kegiatan` FOREIGN KEY (`id_kegiatan`) REFERENCES `kegiatan_khusus` (`id_kegiatan`) ON DELETE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;");
         }
+
+        // Auto-upgrade kolom sinkron_presensi jika tabel sudah ada sebelumnya
+        if ($db->tableExists('kegiatan_khusus') && !$db->fieldExists('sinkron_presensi', 'kegiatan_khusus')) {
+            $db->query("ALTER TABLE `kegiatan_khusus` ADD COLUMN `sinkron_presensi` TINYINT(1) NOT NULL DEFAULT 0 AFTER `izinkan_manual`");
+        }
+    }
+
+    /**
+     * Sinkronkan 1 baris absensi kegiatan ke tabel `presensi` harian dengan predikat Hadir (Apel).
+     */
+    public static function syncPesertaToPresensi(array $kegiatan, array $absen): bool
+    {
+        $db = \Config\Database::connect();
+        $idPegawai = !empty($absen['id_pegawai']) ? (int)$absen['id_pegawai'] : 0;
+        $nip = (string)($absen['nip'] ?? '');
+
+        $pegawai = null;
+        if ($idPegawai > 0) {
+            $pegawai = $db->table('pegawai')->where('id_pegawai', $idPegawai)->get()->getRowArray();
+        } elseif (!empty($nip)) {
+            $pegawai = $db->table('pegawai')->where('nip', $nip)->get()->getRowArray();
+            if ($pegawai) {
+                $idPegawai = (int)$pegawai['id_pegawai'];
+            }
+        }
+
+        if (!$pegawai || $idPegawai <= 0) {
+            return false; // Non-ASN / belum ada di tabel pegawai tidak disinkronkan ke tabel presensi ASN
+        }
+
+        $tgl = $kegiatan['tanggal'];
+        $jamAbsenClean = !empty($absen['jam_absen'])
+            ? date('H:i:s', strtotime((string)$absen['jam_absen']))
+            : date('H:i:s');
+
+        $days = ['Sun' => 'Minggu', 'Mon' => 'Senin', 'Tue' => 'Selasa', 'Wed' => 'Rabu', 'Thu' => 'Kamis', 'Fri' => 'Jumat', 'Sat' => 'Sabtu'];
+        $namaHariIndo = $days[date('D', strtotime($tgl))] ?? 'Senin';
+
+        $cekPlotting = null;
+        try {
+            $hasTm = $db->fieldExists('tanggal_mulai', 'plotting_shift');
+            $bPlot = $db->table('plotting_shift')->where('id_pegawai', $idPegawai);
+            if ($hasTm) {
+                $bPlot->where('tanggal_mulai <=', $tgl)->where('tanggal_selesai >=', $tgl);
+            } else {
+                $bPlot->where('tanggal', $tgl);
+            }
+            $rPlot = $bPlot->get();
+            $cekPlotting = $rPlot ? $rPlot->getRow() : null;
+        } catch (\Throwable $e) {
+            $cekPlotting = null;
+        }
+
+        $idOpdPegawai = $pegawai['id_opd'] ?? 0;
+        $opdInfo = $idOpdPegawai ? $db->table('opd')->where('id_opd', $idOpdPegawai)->get()->getRow() : null;
+        $idFinalJam = ($cekPlotting) ? $cekPlotting->id_jam_kerja : ($opdInfo->id_jam_kerja ?? 1);
+
+        $rJadwal = $db->table('jam_kerja_detail')->where(['id_jam_kerja' => $idFinalJam, 'hari' => $namaHariIndo])->get();
+        $jadwal = $rJadwal ? $rJadwal->getRowArray() : [];
+
+        $jamPulangSeharusnya = (!empty($jadwal['jam_pulang']) && $jadwal['jam_pulang'] !== 'JAGA') ? $jadwal['jam_pulang'] : '16:00:00';
+        $jamMasukSeharusnya  = (!empty($jadwal['jam_masuk']) && $jadwal['jam_masuk'] !== 'JAGA')
+            ? $jadwal['jam_masuk']
+            : (!empty($kegiatan['jam_mulai']) ? $kegiatan['jam_mulai'] : '07:30:00');
+
+        $cekHarian = $db->table('presensi')
+            ->where('id_pegawai', $idPegawai)
+            ->where('tanggal', $tgl)
+            ->get()->getRowArray();
+
+        $deskripsi = 'Hadir apel melalui kegiatan: ' . ($kegiatan['nama_kegiatan'] ?? 'Kegiatan');
+
+        if (!$cekHarian) {
+            $db->table('presensi')->insert([
+                'id_pegawai'            => $idPegawai,
+                'nip'                   => $pegawai['nip'],
+                'tanggal'               => $tgl,
+                'jam_masuk_aktual'      => $jamAbsenClean,
+                'jam_masuk_seharusnya'  => $jamMasukSeharusnya,
+                'jam_pulang_seharusnya' => $jamPulangSeharusnya,
+                'menit_keterlambatan'   => 0,
+                'status_masuk'          => 'Hadir (Apel)',
+                'kategori'              => 'Hadir',
+                'latitude'              => $absen['latitude'] ?? null,
+                'longitude'             => $absen['longitude'] ?? null,
+                'file_bukti'            => $absen['foto_path'] ?? null,
+                'device_info'           => 'Absen Kegiatan (Sinkron Apel)',
+                'id_jam_kerja_snapshot' => $idFinalJam,
+                'deskripsi'             => $deskripsi,
+                'created_at'            => date('Y-m-d H:i:s'),
+            ]);
+            return true;
+        }
+
+        $updateFields = [];
+        $needsUpdate = false;
+
+        if (empty($cekHarian['jam_masuk_aktual']) || $cekHarian['jam_masuk_aktual'] == '00:00:00') {
+            $updateFields['jam_masuk_aktual'] = $jamAbsenClean;
+            $needsUpdate = true;
+        }
+        if ($cekHarian['status_masuk'] !== 'Hadir (Apel)') {
+            $updateFields['status_masuk'] = 'Hadir (Apel)';
+            $updateFields['kategori'] = 'Hadir';
+            $updateFields['menit_keterlambatan'] = 0;
+            $updateFields['deskripsi'] = (!empty($cekHarian['deskripsi']) ? $cekHarian['deskripsi'] . ' | ' : '') . $deskripsi;
+            $needsUpdate = true;
+        }
+        if (empty($cekHarian['jam_masuk_seharusnya']) || $cekHarian['jam_masuk_seharusnya'] == '00:00:00') {
+            $updateFields['jam_masuk_seharusnya'] = $jamMasukSeharusnya;
+            $needsUpdate = true;
+        }
+        if (empty($cekHarian['jam_pulang_seharusnya']) || $cekHarian['jam_pulang_seharusnya'] == '00:00:00') {
+            $updateFields['jam_pulang_seharusnya'] = $jamPulangSeharusnya;
+            $needsUpdate = true;
+        }
+        if (empty($cekHarian['id_jam_kerja_snapshot'])) {
+            $updateFields['id_jam_kerja_snapshot'] = $idFinalJam;
+            $needsUpdate = true;
+        }
+
+        if ($needsUpdate) {
+            $updateFields['updated_at'] = date('Y-m-d H:i:s');
+            $db->table('presensi')->where('id_presensi', $cekHarian['id_presensi'])->update($updateFields);
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Sinkronkan seluruh peserta yang sudah absen pada suatu kegiatan ke tabel `presensi` (Hadir Apel).
+     */
+    public static function syncAllToPresensi(int $idKegiatan): int
+    {
+        $db = \Config\Database::connect();
+        $kegiatan = $db->table('kegiatan_khusus')->where('id_kegiatan', $idKegiatan)->get()->getRowArray();
+        if (!$kegiatan) return 0;
+
+        $peserta = $db->table('kegiatan_absensi')->where('id_kegiatan', $idKegiatan)->get()->getResultArray();
+        $synced = 0;
+        foreach ($peserta as $p) {
+            if (self::syncPesertaToPresensi($kegiatan, $p)) {
+                $synced++;
+            }
+        }
+        return $synced;
     }
 
     /**

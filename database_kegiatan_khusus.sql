@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS `kegiatan_khusus` (
     `wajib_foto` TINYINT(1) NOT NULL DEFAULT 1,
     `lock_device` TINYINT(1) NOT NULL DEFAULT 1,
     `izinkan_manual` TINYINT(1) NOT NULL DEFAULT 1,
+    `sinkron_presensi` TINYINT(1) NOT NULL DEFAULT 0,
     `id_opd_penyelenggara` INT(11) UNSIGNED NULL,
     `dibuat_oleh` INT(11) UNSIGNED NULL,
     `status_aktif` TINYINT(1) NOT NULL DEFAULT 1,

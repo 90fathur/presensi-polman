@@ -397,27 +397,29 @@ class KegiatanWeb extends BaseController
         }
 
         // Simpan ke tabel kegiatan_absensi (aman terhadap double-submit / race condition)
+        $absensiRow = [
+            'id_kegiatan'   => $kegiatan['id_kegiatan'],
+            'id_pegawai'    => $id_pegawai,
+            'nip'           => $nip,
+            'nama_lengkap'  => $nama_final,
+            'id_opd'        => $id_opd_final,
+            'nama_opd'      => $nama_opd_final,
+            'jabatan'       => $jabatan_final,
+            'no_hp'         => $no_hp ?: null,
+            'jam_absen'     => $jamSekarang,
+            'latitude'      => $lat,
+            'longitude'     => $lng,
+            'alamat_lokasi' => $alamat_lokasi ?: ($kegiatan['nama_lokasi'] ?: "Koordinat: {$lat}, {$lng}"),
+            'jarak_meter'   => $jarak,
+            'foto_path'     => $foto_path,
+            'foto_size_kb'  => $foto_size_kb,
+            'device_info'   => substr((string)$this->request->getUserAgent()->getAgentString(), 0, 250),
+            'catatan'       => $catatan ?: null,
+            'created_at'    => $jamSekarang,
+        ];
+
         try {
-            $this->db->table('kegiatan_absensi')->insert([
-                'id_kegiatan'   => $kegiatan['id_kegiatan'],
-                'id_pegawai'    => $id_pegawai,
-                'nip'           => $nip,
-                'nama_lengkap'  => $nama_final,
-                'id_opd'        => $id_opd_final,
-                'nama_opd'      => $nama_opd_final,
-                'jabatan'       => $jabatan_final,
-                'no_hp'         => $no_hp ?: null,
-                'jam_absen'     => $jamSekarang,
-                'latitude'      => $lat,
-                'longitude'     => $lng,
-                'alamat_lokasi' => $alamat_lokasi ?: ($kegiatan['nama_lokasi'] ?: "Koordinat: {$lat}, {$lng}"),
-                'jarak_meter'   => $jarak,
-                'foto_path'     => $foto_path,
-                'foto_size_kb'  => $foto_size_kb,
-                'device_info'   => substr((string)$this->request->getUserAgent()->getAgentString(), 0, 250),
-                'catatan'       => $catatan ?: null,
-                'created_at'    => $jamSekarang,
-            ]);
+            $this->db->table('kegiatan_absensi')->insert($absensiRow);
         } catch (\Throwable $e) {
             // Bersihkan file foto yatim jika insert gagal (misal duplikat klik bersamaan)
             if ($targetAbsPath && is_file($targetAbsPath)) {
@@ -427,6 +429,12 @@ class KegiatanWeb extends BaseController
                 'status'  => 'error',
                 'message' => "NIP {$nip} ({$nama_final}) sudah tercatat hadir pada kegiatan ini."
             ]);
+        }
+
+        // Jika disetting Sinkron Presensi Harian (Predikat: Hadir Apel), otomatis catat ke tabel `presensi`
+        $syncedApel = false;
+        if ((int)($kegiatan['sinkron_presensi'] ?? 0) === 1 && !empty($id_pegawai)) {
+            $syncedApel = KegiatanModel::syncPesertaToPresensi($kegiatan, $absensiRow);
         }
 
         // Set Cookie Anti-Titip Absen jika aktif
@@ -448,6 +456,7 @@ class KegiatanWeb extends BaseController
                 'jarak_meter'   => $jarak,
                 'foto_url'      => $foto_path ? base_url($foto_path) : null,
                 'foto_size_kb'  => $foto_size_kb,
+                'synced_apel'   => $syncedApel,
             ],
         ]);
     }

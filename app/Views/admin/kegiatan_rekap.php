@@ -76,6 +76,14 @@
                 </div>
             </div>
             <div class="d-flex flex-wrap gap-2">
+                <?php if (in_array($level, ['Superadmin', 'kabupaten']) || (int)$kegiatan['id_opd_penyelenggara'] === (int)$id_opd_admin): ?>
+                    <a href="<?= base_url('kegiatan/sinkron_ke_presensi/' . $kegiatan['id_kegiatan']) ?>"
+                       onclick="return confirm('Sinkronkan seluruh peserta yang sudah absen ke Presensi Harian dengan predikat Hadir (Apel)?')"
+                       class="btn btn-warning text-dark fw-bold btn-sm rounded-pill px-3 shadow-sm"
+                       title="Catat seluruh peserta kegiatan ini ke Presensi Harian sebagai Hadir (Apel)">
+                        <i class="fas fa-sync-alt me-1"></i> Sinkron ke Presensi (Hadir Apel)
+                    </a>
+                <?php endif; ?>
                 <button type="button" onclick="copyLinkText('<?= esc($absenLink) ?>')" class="btn btn-dark btn-sm rounded-pill px-3">
                     <i class="fas fa-link me-1"></i> Salin Link
                 </button>

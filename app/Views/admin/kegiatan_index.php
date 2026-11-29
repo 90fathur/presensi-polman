@@ -180,7 +180,7 @@
                                         <?php elseif ($kNow > $kEnd): ?>
                                             <span class="badge bg-secondary bg-opacity-25 text-dark mt-1" style="font-size: 0.65rem;"><i class="fas fa-flag-checkered me-1"></i>Waktu Berakhir</span>
                                         <?php else: ?>
-                                            <span class="badge bg-success bg-opacity-15 text-success mt-1" style="font-size: 0.65rem;"><i class="fas fa-circle me-1" style="font-size: 0.5rem;"></i>Sedang Berlangsung</span>
+                                            <span class="badge bg-success bg-opacity-10 text-success mt-1 border border-success border-opacity-25" style="font-size: 0.65rem;"><i class="fas fa-circle me-1" style="font-size: 0.5rem;"></i>Sedang Berlangsung</span>
                                         <?php endif; ?>
                                     </td>
                                     <td>
@@ -202,6 +202,10 @@
 
                                             <?php if ($k['lock_device']): ?>
                                                 <span class="badge bg-dark bg-opacity-10 text-dark" style="font-size: 0.65rem;"><i class="fas fa-mobile-alt me-1"></i>1 HP 1 Org</span>
+                                            <?php endif; ?>
+
+                                            <?php if (!empty($k['sinkron_presensi'])): ?>
+                                                <span class="badge bg-info bg-opacity-10 text-primary border border-info border-opacity-25" style="font-size: 0.65rem;"><i class="fas fa-sync-alt me-1"></i>Masuk Presensi (Apel)</span>
                                             <?php endif; ?>
                                         </div>
                                     </td>
@@ -395,6 +399,17 @@
                                         </div>
                                     </div>
                                 </div>
+                                <div class="col-md-12">
+                                    <div class="setting-switch-card d-flex justify-content-between align-items-center border-info bg-info bg-opacity-10">
+                                        <div>
+                                            <div class="fw-bold small text-primary"><i class="fas fa-sync-alt me-1"></i>Catat sebagai Hadir (Apel) di Presensi Harian</div>
+                                            <div class="text-muted" style="font-size: 0.7rem;">Jika aktif, peserta otomatis dianggap Hadir Pagi dengan predikat <b>Hadir (Apel)</b> pada tanggal kegiatan</div>
+                                        </div>
+                                        <div class="form-check form-switch mb-0">
+                                            <input class="form-check-input" type="checkbox" name="sinkron_presensi" value="1">
+                                        </div>
+                                    </div>
+                                </div>
                                 <input type="hidden" name="status_aktif" value="1">
                             </div>
                         </div>
@@ -543,7 +558,7 @@
                                         </div>
                                     </div>
                                 </div>
-                                <div class="col-md-12">
+                                <div class="col-md-6">
                                     <div class="setting-switch-card d-flex justify-content-between align-items-center">
                                         <div>
                                             <div class="fw-bold small">Izinkan Input Manual Jika NIP Tidak Terdaftar</div>
@@ -551,6 +566,17 @@
                                         </div>
                                         <div class="form-check form-switch mb-0">
                                             <input class="form-check-input" type="checkbox" name="izinkan_manual" id="edit_izinkan_manual" value="1">
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="col-md-6">
+                                    <div class="setting-switch-card d-flex justify-content-between align-items-center border-info bg-info bg-opacity-10">
+                                        <div>
+                                            <div class="fw-bold small text-primary"><i class="fas fa-sync-alt me-1"></i>Catat Hadir (Apel) di Presensi</div>
+                                            <div class="text-muted" style="font-size: 0.7rem;">Otomatis dianggap Hadir Pagi (Apel) di rekap presensi</div>
+                                        </div>
+                                        <div class="form-check form-switch mb-0">
+                                            <input class="form-check-input" type="checkbox" name="sinkron_presensi" id="edit_sinkron_presensi" value="1">
                                         </div>
                                     </div>
                                 </div>
@@ -677,6 +703,7 @@
         document.getElementById('edit_wajib_radius').checked = (parseInt(k.wajib_radius) === 1);
         document.getElementById('edit_lock_device').checked = (parseInt(k.lock_device) === 1);
         document.getElementById('edit_izinkan_manual').checked = (parseInt(k.izinkan_manual) === 1);
+        document.getElementById('edit_sinkron_presensi').checked = (parseInt(k.sinkron_presensi) === 1);
 
         const modalEl = document.getElementById('modalEditKegiatan');
         const modal = new bootstrap.Modal(modalEl);

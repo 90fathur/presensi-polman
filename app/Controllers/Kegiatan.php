@@ -115,6 +115,7 @@ class Kegiatan extends BaseController
             'wajib_foto'           => $this->request->getPost('wajib_foto') ? 1 : 0,
             'lock_device'          => $this->request->getPost('lock_device') ? 1 : 0,
             'izinkan_manual'       => $this->request->getPost('izinkan_manual') ? 1 : 0,
+            'sinkron_presensi'     => $this->request->getPost('sinkron_presensi') ? 1 : 0,
             'id_opd_penyelenggara' => $id_opd_penyelenggara,
             'dibuat_oleh'          => session()->get('id_user'),
             'status_aktif'         => $this->request->getPost('status_aktif') ? 1 : 0,
@@ -157,9 +158,10 @@ class Kegiatan extends BaseController
             'radius'         => (int)($this->request->getPost('radius') ?: 300),
             'wajib_radius'   => $this->request->getPost('wajib_radius') ? 1 : 0,
             'wajib_foto'     => $this->request->getPost('wajib_foto') ? 1 : 0,
-            'lock_device'    => $this->request->getPost('lock_device') ? 1 : 0,
-            'izinkan_manual' => $this->request->getPost('izinkan_manual') ? 1 : 0,
-            'status_aktif'   => $this->request->getPost('status_aktif') ? 1 : 0,
+            'lock_device'      => $this->request->getPost('lock_device') ? 1 : 0,
+            'izinkan_manual'   => $this->request->getPost('izinkan_manual') ? 1 : 0,
+            'sinkron_presensi' => $this->request->getPost('sinkron_presensi') ? 1 : 0,
+            'status_aktif'     => $this->request->getPost('status_aktif') ? 1 : 0,
             'updated_at'     => date('Y-m-d H:i:s'),
         ];
 
@@ -323,6 +325,32 @@ class Kegiatan extends BaseController
         $this->db->table('kegiatan_absensi')->where('id_absensi', $id_absensi)->delete();
 
         return redirect()->back()->with('success', 'Entri kehadiran atas nama ' . $row['nama_lengkap'] . ' berhasil dihapus.');
+    }
+
+    /**
+     * Sinkronisasi Massal Kehadiran Kegiatan ke Tabel `presensi` (Predikat: Hadir (Apel))
+     */
+    public function sinkron_ke_presensi($id)
+    {
+        $kegiatan = $this->db->table('kegiatan_khusus')->where('id_kegiatan', $id)->get()->getRowArray();
+        if (!$kegiatan) {
+            return redirect()->to(base_url('kegiatan'))->with('error', 'Kegiatan tidak ditemukan.');
+        }
+
+        if (!$this->isAdminKabupaten() && (int)$kegiatan['id_opd_penyelenggara'] !== (int)session()->get('id_opd')) {
+            return redirect()->back()->with('error', 'Anda tidak memiliki izin menyinkronkan kegiatan ini.');
+        }
+
+        // Aktifkan otomatis flag sinkron_presensi agar absen peserta berikutnya juga langsung masuk
+        $this->db->table('kegiatan_khusus')->where('id_kegiatan', $id)->update([
+            'sinkron_presensi' => 1,
+            'updated_at'       => date('Y-m-d H:i:s'),
+        ]);
+
+        $totalSynced = KegiatanModel::syncAllToPresensi((int)$id);
+
+        return redirect()->to(base_url('kegiatan/rekap/' . $id))
+            ->with('success', "Sinkronisasi berhasil! Sebanyak {$totalSynced} pegawai telah tercatat di Presensi Harian dengan predikat Hadir (Apel) dan absen berikutnya akan sinkron otomatis.");
     }
 
     /**
