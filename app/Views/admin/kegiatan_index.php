@@ -245,6 +245,13 @@
                                                 <i class="fas fa-list-alt"></i>
                                             </a>
                                             <?php if ($canManage): ?>
+                                                <button type="button"
+                                                    onclick="confirmSyncPresensi('<?= base_url('kegiatan/sinkron_ke_presensi/' . $k['id_kegiatan'] . '?from=index') ?>', '<?= esc(addslashes($k['nama_kegiatan'])) ?>', <?= (int)$k['total_hadir'] ?>)"
+                                                    class="btn btn-sm px-2 px-md-3 text-white"
+                                                    style="background-color: #6366f1;"
+                                                    title="Sinkronkan ke Presensi Harian (Predikat: Hadir Apel)">
+                                                    <i class="fas fa-sync-alt"></i>
+                                                </button>
                                                 <button type="button" class="btn btn-warning btn-sm px-2 px-md-3" title="Setting / Edit Kegiatan"
                                                     onclick='openEditKegiatan(<?= json_encode($k, JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'>
                                                     <i class="fas fa-cog"></i>
@@ -813,6 +820,28 @@
             }).catch(() => {
                 checkbox.checked = !checkbox.checked;
             });
+    }
+
+    function confirmSyncPresensi(url, nama, total) {
+        Swal.fire({
+            title: 'Sinkron ke Presensi (Hadir Apel)?',
+            html: `Sebanyak <b>${total} peserta</b> pada kegiatan <b>${nama}</b> akan langsung tercatat di Presensi Harian (Sesi Pagi) dengan predikat <b>Hadir (Apel)</b>, dan absen berikutnya akan sinkron otomatis.`,
+            icon: 'question',
+            showCancelButton: true,
+            confirmButtonColor: '#6366f1',
+            confirmButtonText: '<i class="fas fa-sync-alt me-1"></i> Ya, Sinkronkan Sekarang',
+            cancelButtonText: 'Batal'
+        }).then(res => {
+            if (res.isConfirmed) {
+                Swal.fire({
+                    title: 'Menyinkronkan Data...',
+                    text: 'Mohon tunggu sebentar',
+                    allowOutsideClick: false,
+                    didOpen: () => Swal.showLoading()
+                });
+                window.location.href = url;
+            }
+        });
     }
 
     function confirmDeleteKegiatan(url, nama) {

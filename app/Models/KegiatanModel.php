@@ -229,6 +229,7 @@ class KegiatanModel extends Model
 
     /**
      * Sinkronkan seluruh peserta yang sudah absen pada suatu kegiatan ke tabel `presensi` (Hadir Apel).
+     * Dioptimasi dengan bulk preload & insertBatch agar ribuan peserta selesai < 1 detik.
      */
     public static function syncAllToPresensi(int $idKegiatan): int
     {
@@ -237,12 +238,150 @@ class KegiatanModel extends Model
         if (!$kegiatan) return 0;
 
         $peserta = $db->table('kegiatan_absensi')->where('id_kegiatan', $idKegiatan)->get()->getResultArray();
+        if (empty($peserta)) return 0;
+
+        $tgl = $kegiatan['tanggal'];
+        $days = ['Sun' => 'Minggu', 'Mon' => 'Senin', 'Tue' => 'Selasa', 'Wed' => 'Rabu', 'Thu' => 'Kamis', 'Fri' => 'Jumat', 'Sat' => 'Sabtu'];
+        $namaHariIndo = $days[date('D', strtotime($tgl))] ?? 'Senin';
+
+        // 1. Preload pegawai (by id_pegawai & by nip)
+        $pegById = [];
+        $pegByNip = [];
+        foreach ($db->table('pegawai')->select('id_pegawai, nip, id_opd')->get()->getResultArray() as $pg) {
+            $pegById[(int)$pg['id_pegawai']] = $pg;
+            $pegByNip[(string)$pg['nip']] = $pg;
+        }
+
+        // 2. Preload OPD id_jam_kerja
+        $opdJamMap = [];
+        foreach ($db->table('opd')->select('id_opd, id_jam_kerja')->get()->getResultArray() as $o) {
+            $opdJamMap[(int)$o['id_opd']] = (int)($o['id_jam_kerja'] ?? 1);
+        }
+
+        // 3. Preload plotting_shift pada tanggal kegiatan
+        $plotMap = [];
+        try {
+            $hasTm = $db->fieldExists('tanggal_mulai', 'plotting_shift');
+            $bPlot = $db->table('plotting_shift')->select('id_pegawai, id_jam_kerja');
+            if ($hasTm) {
+                $bPlot->where('tanggal_mulai <=', $tgl)->where('tanggal_selesai >=', $tgl);
+            } else {
+                $bPlot->where('tanggal', $tgl);
+            }
+            foreach ($bPlot->get()->getResultArray() as $pl) {
+                $plotMap[(int)$pl['id_pegawai']] = (int)$pl['id_jam_kerja'];
+            }
+        } catch (\Throwable $e) {
+            $plotMap = [];
+        }
+
+        // 4. Preload jam_kerja_detail untuk hari tersebut
+        $jadwalMap = [];
+        foreach ($db->table('jam_kerja_detail')->where('hari', $namaHariIndo)->get()->getResultArray() as $jd) {
+            $jadwalMap[(int)$jd['id_jam_kerja']] = $jd;
+        }
+
+        // 5. Preload presensi yang sudah ada pada tanggal tersebut
+        $existingPresensi = [];
+        foreach ($db->table('presensi')->where('tanggal', $tgl)->get()->getResultArray() as $pr) {
+            $existingPresensi[(int)$pr['id_pegawai']] = $pr;
+        }
+
+        $deskripsi = 'Hadir apel melalui kegiatan: ' . ($kegiatan['nama_kegiatan'] ?? 'Kegiatan');
+        $nowStr = date('Y-m-d H:i:s');
+        $batchInsert = [];
         $synced = 0;
-        foreach ($peserta as $p) {
-            if (self::syncPesertaToPresensi($kegiatan, $p)) {
+
+        foreach ($peserta as $absen) {
+            $idPegawai = !empty($absen['id_pegawai']) ? (int)$absen['id_pegawai'] : 0;
+            $nip = (string)($absen['nip'] ?? '');
+
+            $pegawai = ($idPegawai > 0 && isset($pegById[$idPegawai]))
+                ? $pegById[$idPegawai]
+                : (!empty($nip) && isset($pegByNip[$nip]) ? $pegByNip[$nip] : null);
+
+            if (!$pegawai) continue;
+            $idPegawai = (int)$pegawai['id_pegawai'];
+
+            $jamAbsenClean = !empty($absen['jam_absen'])
+                ? date('H:i:s', strtotime((string)$absen['jam_absen']))
+                : date('H:i:s');
+
+            $idFinalJam = $plotMap[$idPegawai] ?? ($opdJamMap[(int)($pegawai['id_opd'] ?? 0)] ?? 1);
+            $jadwal = $jadwalMap[$idFinalJam] ?? [];
+
+            $jamPulangSeharusnya = (!empty($jadwal['jam_pulang']) && $jadwal['jam_pulang'] !== 'JAGA') ? $jadwal['jam_pulang'] : '16:00:00';
+            $jamMasukSeharusnya  = (!empty($jadwal['jam_masuk']) && $jadwal['jam_masuk'] !== 'JAGA')
+                ? $jadwal['jam_masuk']
+                : (!empty($kegiatan['jam_mulai']) ? $kegiatan['jam_mulai'] : '07:30:00');
+
+            if (!isset($existingPresensi[$idPegawai])) {
+                $rowNew = [
+                    'id_pegawai'            => $idPegawai,
+                    'nip'                   => $pegawai['nip'],
+                    'tanggal'               => $tgl,
+                    'jam_masuk_aktual'      => $jamAbsenClean,
+                    'jam_masuk_seharusnya'  => $jamMasukSeharusnya,
+                    'jam_pulang_seharusnya' => $jamPulangSeharusnya,
+                    'menit_keterlambatan'   => 0,
+                    'status_masuk'          => 'Hadir (Apel)',
+                    'kategori'              => 'Hadir',
+                    'latitude'              => $absen['latitude'] ?? null,
+                    'longitude'             => $absen['longitude'] ?? null,
+                    'file_bukti'            => $absen['foto_path'] ?? null,
+                    'device_info'           => 'Absen Kegiatan (Sinkron Apel)',
+                    'id_jam_kerja_snapshot' => $idFinalJam,
+                    'deskripsi'             => $deskripsi,
+                    'created_at'            => $nowStr,
+                ];
+                $batchInsert[] = $rowNew;
+                $existingPresensi[$idPegawai] = $rowNew; // cegah duplikat dalam loop yang sama
                 $synced++;
+            } else {
+                $cekHarian = $existingPresensi[$idPegawai];
+                if (empty($cekHarian['id_presensi'])) continue;
+
+                $updateFields = [];
+                $needsUpdate = false;
+
+                if (empty($cekHarian['jam_masuk_aktual']) || $cekHarian['jam_masuk_aktual'] == '00:00:00') {
+                    $updateFields['jam_masuk_aktual'] = $jamAbsenClean;
+                    $needsUpdate = true;
+                }
+                if (($cekHarian['status_masuk'] ?? '') !== 'Hadir (Apel)') {
+                    $updateFields['status_masuk'] = 'Hadir (Apel)';
+                    $updateFields['kategori'] = 'Hadir';
+                    $updateFields['menit_keterlambatan'] = 0;
+                    $updateFields['deskripsi'] = (!empty($cekHarian['deskripsi']) ? $cekHarian['deskripsi'] . ' | ' : '') . $deskripsi;
+                    $needsUpdate = true;
+                }
+                if (empty($cekHarian['jam_masuk_seharusnya']) || $cekHarian['jam_masuk_seharusnya'] == '00:00:00') {
+                    $updateFields['jam_masuk_seharusnya'] = $jamMasukSeharusnya;
+                    $needsUpdate = true;
+                }
+                if (empty($cekHarian['jam_pulang_seharusnya']) || $cekHarian['jam_pulang_seharusnya'] == '00:00:00') {
+                    $updateFields['jam_pulang_seharusnya'] = $jamPulangSeharusnya;
+                    $needsUpdate = true;
+                }
+                if (empty($cekHarian['id_jam_kerja_snapshot'])) {
+                    $updateFields['id_jam_kerja_snapshot'] = $idFinalJam;
+                    $needsUpdate = true;
+                }
+
+                if ($needsUpdate) {
+                    $updateFields['updated_at'] = $nowStr;
+                    $db->table('presensi')->where('id_presensi', $cekHarian['id_presensi'])->update($updateFields);
+                    $synced++;
+                }
             }
         }
+
+        if (!empty($batchInsert)) {
+            foreach (array_chunk($batchInsert, 250) as $chunk) {
+                $db->table('presensi')->insertBatch($chunk);
+            }
+        }
+
         return $synced;
     }
 

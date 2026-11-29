@@ -348,9 +348,11 @@ class Kegiatan extends BaseController
         ]);
 
         $totalSynced = KegiatanModel::syncAllToPresensi((int)$id);
+        $from = $this->request->getGet('from');
+        $redirectUrl = ($from === 'index') ? base_url('kegiatan') : base_url('kegiatan/rekap/' . $id);
 
-        return redirect()->to(base_url('kegiatan/rekap/' . $id))
-            ->with('success', "Sinkronisasi berhasil! Sebanyak {$totalSynced} pegawai telah tercatat di Presensi Harian dengan predikat Hadir (Apel) dan absen berikutnya akan sinkron otomatis.");
+        return redirect()->to($redirectUrl)
+            ->with('success', "Sinkronisasi berhasil! Sebanyak {$totalSynced} pegawai pada kegiatan \"{$kegiatan['nama_kegiatan']}\" telah tercatat di Presensi Harian dengan predikat Hadir (Apel) & absen berikutnya otomatis sinkron.");
     }
 
     /**
