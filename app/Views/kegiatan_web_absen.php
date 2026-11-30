@@ -310,7 +310,7 @@
                                 <i class="fas fa-times"></i>
                             </button>
                         </div>
-                        <div class="form-text" style="font-size: 11px;">Ketik min. 3 huruf/angka, nama & OPD otomatis terisi dari database.</div>
+                        <div class="form-text" id="nipDigitHint" style="font-size: 11px;">Ketik min. 3 huruf/angka, nama & OPD otomatis terisi dari database.</div>
 
                         <!-- Hasil Pencarian Live -->
                         <div id="lookupResults" class="lookup-results mt-1" style="display:none;"></div>
@@ -508,6 +508,19 @@
         $('#inputNipSearch').on('input', function() {
             const val = $(this).val().trim();
             clearTimeout(searchTimer);
+
+            const hintEl = $('#nipDigitHint');
+            if (/^\d+$/.test(val)) {
+                if (val.length === 18) {
+                    hintEl.html('<span class="text-success fw-bold">✓ 18 digit (Format NIP valid)</span>');
+                } else if (val.length > 18) {
+                    hintEl.html(`<span class="text-danger fw-bold">⚠️ Terbaca ${val.length} digit (Kelebihan ${val.length - 18} angka! NIP ASN/PPPK seharusnya 18 digit)</span>`);
+                } else {
+                    hintEl.html(`Mengetik NIP: <b>${val.length}/18 digit</b>`);
+                }
+            } else {
+                hintEl.text('Ketik min. 3 huruf/angka, nama & OPD otomatis terisi dari database.');
+            }
 
             if (val.length < 3) {
                 $('#lookupResults').hide();

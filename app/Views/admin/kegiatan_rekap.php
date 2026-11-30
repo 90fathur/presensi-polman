@@ -293,11 +293,18 @@
                                         <?php endif; ?>
                                     </td>
                                     <td class="text-center no-print">
-                                        <a href="<?= base_url('kegiatan/hapus_absen/' . $p['id_absensi']) ?>"
-                                           onclick="return confirm('Hapus kehadiran atas nama <?= esc(addslashes($p['nama_lengkap'])) ?>?')"
-                                           class="btn btn-outline-danger btn-sm rounded-circle" title="Hapus Data">
-                                            <i class="fas fa-trash-alt"></i>
-                                        </a>
+                                        <div class="d-flex justify-content-center gap-1">
+                                            <button type="button"
+                                                onclick="openTautkanModal(<?= (int)$p['id_absensi'] ?>, '<?= esc(addslashes($p['nama_lengkap'])) ?>', '<?= esc($p['nip']) ?>', '<?= esc(addslashes($p['nama_opd'])) ?>')"
+                                                class="btn btn-outline-primary btn-sm rounded-circle" title="Koreksi NIP / Tautkan Pegawai">
+                                                <i class="fas fa-user-edit"></i>
+                                            </button>
+                                            <a href="<?= base_url('kegiatan/hapus_absen/' . $p['id_absensi']) ?>"
+                                               onclick="return confirm('Hapus kehadiran atas nama <?= esc(addslashes($p['nama_lengkap'])) ?>?')"
+                                               class="btn btn-outline-danger btn-sm rounded-circle" title="Hapus Data">
+                                                <i class="fas fa-trash-alt"></i>
+                                            </a>
+                                        </div>
                                     </td>
                                 </tr>
                             <?php endforeach; ?>
@@ -328,37 +335,83 @@
     </div>
 </div>
 
-<!-- MODAL TAUTKAN PEGAWAI DB (PERBAIKAN NIP SALAH KETIK / MANUAL) -->
+<!-- MODAL KOREKSI NIP / TAUTKAN PEGAWAI DB -->
 <div class="modal fade" id="modalTautkanPegawai" tabindex="-1">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content border-0 shadow-lg rounded-4">
-            <form action="<?= base_url('kegiatan/tautkan_pegawai') ?>" method="POST">
-                <?= csrf_field() ?>
-                <input type="hidden" name="id_absensi" id="taut_id_absensi">
-                <input type="hidden" name="id_pegawai" id="taut_id_pegawai" required>
-                <div class="modal-header border-0 pb-1">
-                    <h6 class="fw-bold mb-0"><i class="fas fa-link text-warning me-2"></i>Tautkan ke Pegawai Database</h6>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            <div class="modal-header border-0 pb-1">
+                <h6 class="fw-bold mb-0"><i class="fas fa-user-edit text-primary me-2"></i>Koreksi NIP / Tautkan Pegawai</h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body pt-2">
+                <div class="alert alert-light border small mb-3">
+                    <div class="fw-bold text-dark" id="tautInfoNama">-</div>
+                    <div class="font-monospace text-danger" id="tautInfoNip">-</div>
+                    <div class="text-muted" id="tautInfoOpd">-</div>
                 </div>
-                <div class="modal-body">
-                    <div class="alert alert-light border small mb-3">
-                        <div class="fw-bold text-dark" id="tautInfoNama">-</div>
-                        <div class="font-monospace text-danger" id="tautInfoNip">-</div>
-                        <div class="text-muted" id="tautInfoOpd">-</div>
+
+                <!-- TAB SWITCHER -->
+                <ul class="nav nav-pills nav-fill mb-3 bg-light p-1 rounded-pill" role="tablist">
+                    <li class="nav-item">
+                        <button class="nav-link active rounded-pill py-1 small fw-bold" data-bs-toggle="pill" data-bs-target="#tabCariDb" type="button">
+                            <i class="fas fa-search me-1"></i>Pilih dari Database
+                        </button>
+                    </li>
+                    <li class="nav-item">
+                        <button class="nav-link rounded-pill py-1 small fw-bold" data-bs-toggle="pill" data-bs-target="#tabEditManual" type="button">
+                            <i class="fas fa-keyboard me-1"></i>Edit Angka NIP
+                        </button>
+                    </li>
+                </ul>
+
+                <div class="tab-content">
+                    <!-- TAB 1: CARI & TAUTKAN PEGAWAI DB -->
+                    <div class="tab-pane fade show active" id="tabCariDb">
+                        <form action="<?= base_url('kegiatan/tautkan_pegawai') ?>" method="POST">
+                            <?= csrf_field() ?>
+                            <input type="hidden" name="id_absensi" id="taut_id_absensi">
+                            <input type="hidden" name="id_pegawai" id="taut_id_pegawai" required>
+
+                            <label class="small fw-bold text-muted mb-1">Cari Nama / NIP Asli di Database:</label>
+                            <input type="text" id="tautSearchInput" class="form-control bg-light border-0 mb-2" placeholder="Ketik minimal 2 huruf nama pegawai..." autocomplete="off">
+
+                            <div id="tautSearchResults" class="list-group small mb-2" style="max-height: 200px; overflow-y: auto;"></div>
+                            <div id="tautSelectedPreview" class="alert alert-success py-2 px-3 small mb-3" style="display:none;"></div>
+
+                            <div class="d-flex justify-content-end gap-2">
+                                <button type="button" class="btn btn-light btn-sm rounded-pill px-3" data-bs-dismiss="modal">Batal</button>
+                                <button type="submit" id="btnSimpanTautan" class="btn btn-primary btn-sm rounded-pill px-4 fw-bold" disabled>Simpan & Sinkronkan</button>
+                            </div>
+                        </form>
                     </div>
 
-                    <label class="small fw-bold text-muted mb-1">Cari Nama / NIP Asli Pegawai di Database:</label>
-                    <input type="text" id="tautSearchInput" class="form-control bg-light border-0 mb-2" placeholder="Ketik minimal 2 huruf nama pegawai..." autocomplete="off">
+                    <!-- TAB 2: EDIT ANGKA NIP LANGSUNG -->
+                    <div class="tab-pane fade" id="tabEditManual">
+                        <form action="<?= base_url('kegiatan/koreksi_nip') ?>" method="POST">
+                            <?= csrf_field() ?>
+                            <input type="hidden" name="id_absensi" id="edit_nip_id_absensi">
 
-                    <div id="tautSearchResults" class="list-group small" style="max-height: 220px; overflow-y: auto;"></div>
+                            <div class="mb-2">
+                                <label class="small fw-bold text-muted mb-1">Koreksi Angka NIP:</label>
+                                <input type="text" name="nip_baru" id="editNipManualInput" class="form-control font-monospace fw-bold bg-light border-0" required>
+                                <div class="small mt-1" id="editNipDigitHint"></div>
+                            </div>
+                            <div class="mb-3">
+                                <label class="small fw-bold text-muted mb-1">Nama Lengkap:</label>
+                                <input type="text" name="nama_baru" id="editNamaManualInput" class="form-control bg-light border-0" required>
+                            </div>
+                            <div class="alert alert-info py-2 small mb-3">
+                                <i class="fas fa-magic me-1"></i> Jika angka NIP hasil koreksi cocok dengan database Pegawai, sistem akan otomatis menautkan & menyinkronkannya ke Presensi!
+                            </div>
 
-                    <div id="tautSelectedPreview" class="alert alert-success py-2 px-3 small mt-2 mb-0" style="display:none;"></div>
+                            <div class="d-flex justify-content-end gap-2">
+                                <button type="button" class="btn btn-light btn-sm rounded-pill px-3" data-bs-dismiss="modal">Batal</button>
+                                <button type="submit" class="btn btn-warning text-dark btn-sm rounded-pill px-4 fw-bold">Simpan Koreksi NIP</button>
+                            </div>
+                        </form>
+                    </div>
                 </div>
-                <div class="modal-footer border-0 pt-0">
-                    <button type="button" class="btn btn-light btn-sm rounded-pill px-3" data-bs-dismiss="modal">Batal</button>
-                    <button type="submit" id="btnSimpanTautan" class="btn btn-primary btn-sm rounded-pill px-4 fw-bold" disabled>Simpan & Sinkronkan</button>
-                </div>
-            </form>
+            </div>
         </div>
     </div>
 </div>
@@ -374,14 +427,36 @@
     }
 
     let tautTimer = null;
+    function updateEditNipHint(val) {
+        const clean = val.replace(/\D/g, '');
+        const hint = document.getElementById('editNipDigitHint');
+        if (!hint) return;
+        if (clean.length === 18) {
+            hint.innerHTML = `<span class="text-success fw-bold">✓ 18 digit (Sesuai panjang NIP standar)</span>`;
+        } else if (clean.length > 18) {
+            hint.innerHTML = `<span class="text-danger fw-bold">⚠️ Terbaca ${clean.length} digit (kelebihan ${clean.length - 18} angka)</span>`;
+        } else {
+            hint.innerHTML = `<span class="text-muted">Terbaca ${clean.length}/18 digit</span>`;
+        }
+    }
+
+    document.getElementById('editNipManualInput').addEventListener('input', function() {
+        updateEditNipHint(this.value);
+    });
+
     function openTautkanModal(idAbsensi, nama, nip, opd) {
         document.getElementById('taut_id_absensi').value = idAbsensi;
+        document.getElementById('edit_nip_id_absensi').value = idAbsensi;
         document.getElementById('taut_id_pegawai').value = '';
         document.getElementById('tautInfoNama').textContent = nama;
-        document.getElementById('tautInfoNip').textContent = 'NIP Tercatat: ' + nip;
+        document.getElementById('tautInfoNip').textContent = 'NIP Tercatat: ' + nip + ' (' + nip.replace(/\D/g, '').length + ' digit)';
         document.getElementById('tautInfoOpd').textContent = opd;
         document.getElementById('tautSelectedPreview').style.display = 'none';
         document.getElementById('btnSimpanTautan').disabled = true;
+
+        document.getElementById('editNipManualInput').value = nip;
+        document.getElementById('editNamaManualInput').value = nama;
+        updateEditNipHint(nip);
 
         const baseName = nama.split(',')[0].trim();
         document.getElementById('tautSearchInput').value = baseName;

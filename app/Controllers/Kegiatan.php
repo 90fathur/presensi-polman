@@ -490,6 +490,71 @@ class Kegiatan extends BaseController
     }
 
     /**
+     * Koreksi Manual Angka NIP & Nama oleh Admin (Otomatis Tautkan & Sinkron jika cocok dengan DB Pegawai)
+     */
+    public function koreksi_nip()
+    {
+        $idAbsensi = (int)$this->request->getPost('id_absensi');
+        $nipBaru = preg_replace('/[^a-zA-Z0-9]/', '', trim((string)$this->request->getPost('nip_baru')));
+        $namaBaru = trim((string)$this->request->getPost('nama_baru'));
+
+        if (empty($nipBaru)) {
+            return redirect()->back()->with('error', 'NIP baru tidak boleh kosong.');
+        }
+
+        $absen = $this->db->table('kegiatan_absensi')->where('id_absensi', $idAbsensi)->get()->getRowArray();
+        if (!$absen) {
+            return redirect()->back()->with('error', 'Data absensi tidak ditemukan.');
+        }
+
+        $kegiatan = $this->db->table('kegiatan_khusus')->where('id_kegiatan', $absen['id_kegiatan'])->get()->getRowArray();
+        if (!$this->isAdminKabupaten() && (int)($kegiatan['id_opd_penyelenggara'] ?? 0) !== (int)session()->get('id_opd') && (int)$absen['id_opd'] !== (int)session()->get('id_opd')) {
+            return redirect()->back()->with('error', 'Anda tidak memiliki izin mengubah entri ini.');
+        }
+
+        // Cek duplikat NIP pada kegiatan yang sama
+        $duplikat = $this->db->table('kegiatan_absensi')
+            ->where('id_kegiatan', $absen['id_kegiatan'])
+            ->where('nip', $nipBaru)
+            ->where('id_absensi !=', $idAbsensi)
+            ->get()->getRowArray();
+
+        if ($duplikat) {
+            return redirect()->back()->with('error', "NIP {$nipBaru} sudah terdaftar pada baris kehadiran lain di kegiatan ini.");
+        }
+
+        // Cari kecocokan dengan DB pegawai (termasuk normalisasi spasi)
+        $pegawai = $this->db->table('pegawai p')
+            ->select('p.*, o.nama_opd')
+            ->join('opd o', 'o.id_opd = p.id_opd', 'left')
+            ->where("REPLACE(REPLACE(REPLACE(p.nip, ' ', ''), '-', ''), '.', '') =", $nipBaru)
+            ->get()->getRowArray();
+
+        $updateData = [
+            'nip'          => $pegawai ? $pegawai['nip'] : $nipBaru,
+            'nama_lengkap' => $pegawai ? $pegawai['nama_lengkap'] : ($namaBaru ?: $absen['nama_lengkap']),
+            'id_pegawai'   => $pegawai ? $pegawai['id_pegawai'] : null,
+        ];
+        if ($pegawai) {
+            $updateData['id_opd']  = $pegawai['id_opd'];
+            $updateData['nama_opd'] = $pegawai['nama_opd'] ?: $absen['nama_opd'];
+            $updateData['jabatan']  = $pegawai['jabatan'] ?: $absen['jabatan'];
+        }
+
+        $this->db->table('kegiatan_absensi')->where('id_absensi', $idAbsensi)->update($updateData);
+
+        if ($pegawai && $kegiatan) {
+            $absenUpdated = $this->db->table('kegiatan_absensi')->where('id_absensi', $idAbsensi)->get()->getRowArray();
+            if ($absenUpdated) {
+                KegiatanModel::syncPesertaToPresensi($kegiatan, $absenUpdated);
+            }
+            return redirect()->back()->with('success', "NIP dikoreksi ke {$pegawai['nip']} ({$pegawai['nama_lengkap']}) — berhasil ditautkan & disinkronkan ke Presensi (Hadir Apel)!");
+        }
+
+        return redirect()->back()->with('success', "NIP berhasil dikoreksi menjadi {$nipBaru}, namun angka NIP tersebut belum ditemukan di tabel database Pegawai.");
+    }
+
+    /**
      * Export Daftar Hadir Kegiatan ke Excel (.xlsx)
      */
     public function export_excel($id)
