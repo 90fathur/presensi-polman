@@ -330,8 +330,11 @@
                         </div>
 
                         <!-- Fallback Input Manual (Jika tidak terdaftar di DB dan diizinkan admin) -->
-                        <div id="manualPegawaiBox" class="mt-2 p-3 bg-light rounded-4 border" style="display:none;">
-                            <div class="small fw-bold text-warning mb-2"><i class="fas fa-user-edit me-1"></i>NIP belum terdaftar — Lengkapi Data Manual:</div>
+                        <div id="manualPegawaiBox" class="mt-2 p-3 bg-light rounded-4 border border-warning" style="display:none;">
+                            <div class="small fw-bold text-warning mb-1"><i class="fas fa-user-edit me-1"></i>NIP belum ditemukan — Lengkapi Data Manual:</div>
+                            <div class="text-muted mb-2" style="font-size: 11px;">
+                                💡 Jika Anda PNS/PPPK, pastikan NIP <b>18 digit tanpa spasi</b> atau coba ketik <b>Nama Lengkap</b> Anda di atas agar otomatis tersinkron ke Presensi.
+                            </div>
                             <div class="mb-2">
                                 <input type="text" name="nama_lengkap" id="manualNama" class="form-control form-control-sm" placeholder="Nama Lengkap beserta Gelar">
                             </div>

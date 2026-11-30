@@ -350,6 +350,8 @@ $routes->group('kegiatan', ['filter' => 'authFilter'], function ($routes) {
     $routes->get('delete/(:num)', 'Kegiatan::delete/$1');
     $routes->get('rekap/(:num)', 'Kegiatan::rekap/$1');
     $routes->get('sinkron_ke_presensi/(:num)', 'Kegiatan::sinkron_ke_presensi/$1');
+    $routes->post('tautkan_pegawai', 'Kegiatan::tautkan_pegawai');
+    $routes->get('cari_pegawai_ajax', 'Kegiatan::cari_pegawai_ajax');
     $routes->get('export_excel/(:num)', 'Kegiatan::export_excel/$1');
     $routes->get('hapus_absen/(:num)', 'Kegiatan::hapus_absen/$1');
 });

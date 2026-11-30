@@ -144,7 +144,7 @@
             <!-- FILTER FORM -->
             <form action="" method="GET" class="row g-2 align-items-center mb-3">
                 <?php if (in_array($level, ['Superadmin', 'kabupaten']) || (int)$kegiatan['id_opd_penyelenggara'] === (int)$id_opd_admin): ?>
-                    <div class="col-md-5">
+                    <div class="col-md-4">
                         <select name="id_opd" class="form-select form-select-sm bg-light border-0" onchange="this.form.submit()">
                             <option value="">-- Semua OPD / Unit Kerja --</option>
                             <?php foreach ($list_opd as $o): ?>
@@ -155,16 +155,39 @@
                         </select>
                     </div>
                 <?php endif; ?>
+                <div class="col-md-3">
+                    <select name="filter_sync" class="form-select form-select-sm bg-light border-0" onchange="this.form.submit()">
+                        <option value="">-- Semua Status Presensi (<?= (int)($count_synced + $count_pending + $count_unmatched) ?>) --</option>
+                        <option value="bermasalah" <?= (($filter_sync ?? '') === 'bermasalah') ? 'selected' : '' ?>>
+                            ⚠️ Belum Sinkron / NIP Salah (<?= (int)($count_pending + $count_unmatched) ?>)
+                        </option>
+                        <option value="synced" <?= (($filter_sync ?? '') === 'synced') ? 'selected' : '' ?>>
+                            ✅ Sudah Masuk Presensi (<?= (int)$count_synced ?>)
+                        </option>
+                    </select>
+                </div>
                 <div class="col-md-5">
                     <div class="input-group input-group-sm">
                         <input type="text" name="q" value="<?= esc($search) ?>" class="form-control bg-light border-0" placeholder="Cari Nama, NIP, atau OPD...">
                         <button class="btn btn-primary" type="submit"><i class="fas fa-search"></i></button>
-                        <?php if (!empty($search) || !empty($filter_opd)): ?>
+                        <?php if (!empty($search) || !empty($filter_opd) || !empty($filter_sync)): ?>
                             <a href="<?= base_url('kegiatan/rekap/' . $kegiatan['id_kegiatan']) ?>" class="btn btn-outline-secondary">Reset</a>
                         <?php endif; ?>
                     </div>
                 </div>
             </form>
+
+            <?php if (($count_unmatched ?? 0) > 0): ?>
+                <div class="alert alert-warning border-warning rounded-3 py-2 px-3 small mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                    <div>
+                        <i class="fas fa-exclamation-triangle me-1 text-danger"></i>
+                        Ditemukan <b><?= (int)$count_unmatched ?> peserta</b> yang NIP-nya tidak ditemukan di database Pegawai (kemungkinan salah ketik digit NIP/input manual) sehingga belum masuk ke Presensi Harian.
+                    </div>
+                    <a href="<?= base_url('kegiatan/rekap/' . $kegiatan['id_kegiatan'] . '?filter_sync=bermasalah') ?>" class="btn btn-warning btn-sm rounded-pill px-3 fw-bold">
+                        Lihat <?= (int)($count_unmatched + $count_pending) ?> Data Belum Sinkron
+                    </a>
+                </div>
+            <?php endif; ?>
 
             <!-- REKAP PER OPD CHIPS -->
             <?php if (!empty($rekap_opd)): ?>
@@ -221,6 +244,28 @@
                                             <i class="far fa-clock me-1"></i><?= date('H:i:s', strtotime($p['jam_absen'])) ?>
                                         </span>
                                         <div class="text-muted mt-1" style="font-size: 0.7rem;"><?= date('d/m/Y', strtotime($p['jam_absen'])) ?></div>
+                                        <div class="mt-1 no-print">
+                                            <?php if (($p['sync_status'] ?? '') === 'synced'): ?>
+                                                <span class="badge bg-primary bg-opacity-10 text-primary" style="font-size: 0.65rem;">
+                                                    <i class="fas fa-check-double me-1"></i>Presensi: Apel
+                                                </span>
+                                            <?php elseif (($p['sync_status'] ?? '') === 'unmatched'): ?>
+                                                <span class="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25" style="font-size: 0.65rem;" title="NIP tidak cocok dengan database Pegawai">
+                                                    <i class="fas fa-exclamation-circle me-1"></i>NIP Tidak Ada di DB
+                                                </span>
+                                                <div class="mt-1">
+                                                    <button type="button"
+                                                        onclick="openTautkanModal(<?= (int)$p['id_absensi'] ?>, '<?= esc(addslashes($p['nama_lengkap'])) ?>', '<?= esc($p['nip']) ?>', '<?= esc(addslashes($p['nama_opd'])) ?>')"
+                                                        class="btn btn-warning btn-xs py-0 px-2 rounded-pill fw-bold" style="font-size: 0.65rem;">
+                                                        <i class="fas fa-link me-1"></i>Tautkan Pegawai
+                                                    </button>
+                                                </div>
+                                            <?php else: ?>
+                                                <span class="badge bg-warning bg-opacity-25 text-dark" style="font-size: 0.65rem;">
+                                                    <i class="fas fa-clock me-1"></i>Belum Sinkron
+                                                </span>
+                                            <?php endif; ?>
+                                        </div>
                                     </td>
                                     <td>
                                         <div class="small text-dark fw-semibold"><?= esc($p['alamat_lokasi'] ?: '-') ?></div>
@@ -283,6 +328,41 @@
     </div>
 </div>
 
+<!-- MODAL TAUTKAN PEGAWAI DB (PERBAIKAN NIP SALAH KETIK / MANUAL) -->
+<div class="modal fade" id="modalTautkanPegawai" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg rounded-4">
+            <form action="<?= base_url('kegiatan/tautkan_pegawai') ?>" method="POST">
+                <?= csrf_field() ?>
+                <input type="hidden" name="id_absensi" id="taut_id_absensi">
+                <input type="hidden" name="id_pegawai" id="taut_id_pegawai" required>
+                <div class="modal-header border-0 pb-1">
+                    <h6 class="fw-bold mb-0"><i class="fas fa-link text-warning me-2"></i>Tautkan ke Pegawai Database</h6>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="alert alert-light border small mb-3">
+                        <div class="fw-bold text-dark" id="tautInfoNama">-</div>
+                        <div class="font-monospace text-danger" id="tautInfoNip">-</div>
+                        <div class="text-muted" id="tautInfoOpd">-</div>
+                    </div>
+
+                    <label class="small fw-bold text-muted mb-1">Cari Nama / NIP Asli Pegawai di Database:</label>
+                    <input type="text" id="tautSearchInput" class="form-control bg-light border-0 mb-2" placeholder="Ketik minimal 2 huruf nama pegawai..." autocomplete="off">
+
+                    <div id="tautSearchResults" class="list-group small" style="max-height: 220px; overflow-y: auto;"></div>
+
+                    <div id="tautSelectedPreview" class="alert alert-success py-2 px-3 small mt-2 mb-0" style="display:none;"></div>
+                </div>
+                <div class="modal-footer border-0 pt-0">
+                    <button type="button" class="btn btn-light btn-sm rounded-pill px-3" data-bs-dismiss="modal">Batal</button>
+                    <button type="submit" id="btnSimpanTautan" class="btn btn-primary btn-sm rounded-pill px-4 fw-bold" disabled>Simpan & Sinkronkan</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 <script>
     function showFotoModal(src, nama, nip, lokasi, sizeKb) {
@@ -291,6 +371,60 @@
         document.getElementById('zoomMeta').textContent = lokasi;
         document.getElementById('zoomSize').textContent = 'Ukuran Terkompresi: ' + sizeKb;
         new bootstrap.Modal(document.getElementById('modalFotoZoom')).show();
+    }
+
+    let tautTimer = null;
+    function openTautkanModal(idAbsensi, nama, nip, opd) {
+        document.getElementById('taut_id_absensi').value = idAbsensi;
+        document.getElementById('taut_id_pegawai').value = '';
+        document.getElementById('tautInfoNama').textContent = nama;
+        document.getElementById('tautInfoNip').textContent = 'NIP Tercatat: ' + nip;
+        document.getElementById('tautInfoOpd').textContent = opd;
+        document.getElementById('tautSelectedPreview').style.display = 'none';
+        document.getElementById('btnSimpanTautan').disabled = true;
+
+        const baseName = nama.split(',')[0].trim();
+        document.getElementById('tautSearchInput').value = baseName;
+        new bootstrap.Modal(document.getElementById('modalTautkanPegawai')).show();
+        searchPegawaiTaut(baseName);
+    }
+
+    document.getElementById('tautSearchInput').addEventListener('input', function() {
+        clearTimeout(tautTimer);
+        const val = this.value.trim();
+        tautTimer = setTimeout(() => searchPegawaiTaut(val), 250);
+    });
+
+    function searchPegawaiTaut(q) {
+        const resBox = document.getElementById('tautSearchResults');
+        if (q.length < 2) {
+            resBox.innerHTML = '';
+            return;
+        }
+        resBox.innerHTML = '<div class="text-center py-2 text-muted small">Mencari...</div>';
+        fetch('<?= base_url('kegiatan/cari_pegawai_ajax') ?>?q=' + encodeURIComponent(q))
+            .then(r => r.json())
+            .then(rows => {
+                if (!rows || rows.length === 0) {
+                    resBox.innerHTML = '<div class="text-center py-2 text-danger small">Pegawai tidak ditemukan.</div>';
+                    return;
+                }
+                resBox.innerHTML = '';
+                rows.forEach(p => {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'list-group-item list-group-item-action py-2';
+                    btn.innerHTML = `<div class="fw-bold text-dark">${p.nama_lengkap}</div><div class="text-muted font-monospace" style="font-size:11px;">NIP: ${p.nip} &bull; ${p.nama_opd || '-'}</div>`;
+                    btn.onclick = () => {
+                        document.getElementById('taut_id_pegawai').value = p.id_pegawai;
+                        const prev = document.getElementById('tautSelectedPreview');
+                        prev.innerHTML = `<b>Terpilih:</b> ${p.nama_lengkap} (${p.nip})<br><small>${p.nama_opd || '-'}</small>`;
+                        prev.style.display = 'block';
+                        document.getElementById('btnSimpanTautan').disabled = false;
+                    };
+                    resBox.appendChild(btn);
+                });
+            });
     }
 
     function copyLinkText(url) {

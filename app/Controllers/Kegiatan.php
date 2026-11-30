@@ -245,6 +245,7 @@ class Kegiatan extends BaseController
         $level = session()->get('level');
         $id_opd_admin = session()->get('id_opd');
         $filter_opd = $this->request->getGet('id_opd');
+        $filter_sync = $this->request->getGet('filter_sync');
         $search = trim((string)$this->request->getGet('q'));
 
         $builder = $this->db->table('kegiatan_absensi a')
@@ -265,7 +266,55 @@ class Kegiatan extends BaseController
                 ->groupEnd();
         }
 
-        $peserta = $builder->orderBy('a.jam_absen', 'DESC')->get()->getResultArray();
+        $rawPeserta = $builder->orderBy('a.jam_absen', 'DESC')->get()->getResultArray();
+
+        // Preload map pegawai & presensi hari tersebut untuk mendeteksi status sinkronisasi tiap peserta
+        $pegIdByNip = [];
+        $pegExists = [];
+        foreach ($this->db->table('pegawai')->select('id_pegawai, nip')->get()->getResultArray() as $pg) {
+            $pegExists[(int)$pg['id_pegawai']] = true;
+            $cleanDbNip = preg_replace('/[^a-zA-Z0-9]/', '', (string)$pg['nip']);
+            if ($cleanDbNip !== '') {
+                $pegIdByNip[$cleanDbNip] = (int)$pg['id_pegawai'];
+            }
+        }
+
+        $presensiMap = [];
+        foreach ($this->db->table('presensi')->select('id_pegawai, status_masuk, jam_masuk_aktual')->where('tanggal', $kegiatan['tanggal'])->get()->getResultArray() as $pr) {
+            $presensiMap[(int)$pr['id_pegawai']] = $pr;
+        }
+
+        $count_synced = 0;
+        $count_pending = 0;
+        $count_unmatched = 0;
+        $peserta = [];
+
+        foreach ($rawPeserta as $p) {
+            $pid = !empty($p['id_pegawai']) && isset($pegExists[(int)$p['id_pegawai']]) ? (int)$p['id_pegawai'] : 0;
+            if ($pid === 0) {
+                $cleanNip = preg_replace('/[^a-zA-Z0-9]/', '', (string)($p['nip'] ?? ''));
+                $pid = $pegIdByNip[$cleanNip] ?? 0;
+            }
+
+            if ($pid === 0) {
+                $p['sync_status'] = 'unmatched';
+                $count_unmatched++;
+            } elseif (isset($presensiMap[$pid]) && ($presensiMap[$pid]['status_masuk'] ?? '') === 'Hadir (Apel)') {
+                $p['sync_status'] = 'synced';
+                $count_synced++;
+            } else {
+                $p['sync_status'] = 'pending';
+                $count_pending++;
+            }
+
+            if ($filter_sync === 'bermasalah' && $p['sync_status'] === 'synced') {
+                continue;
+            } elseif ($filter_sync === 'synced' && $p['sync_status'] !== 'synced') {
+                continue;
+            }
+
+            $peserta[] = $p;
+        }
 
         // Hitung statistik OPD & total storage foto
         $rekap_opd = $this->db->table('kegiatan_absensi')
@@ -288,17 +337,21 @@ class Kegiatan extends BaseController
         $list_opd = $this->db->table('opd')->orderBy('nama_opd', 'ASC')->get()->getResultArray();
 
         return view('admin/kegiatan_rekap', [
-            'title'        => 'Rekap Kehadiran - ' . $kegiatan['nama_kegiatan'],
-            'kegiatan'     => $kegiatan,
-            'peserta'      => $peserta,
-            'rekap_opd'    => $rekap_opd,
-            'list_opd'     => $list_opd,
-            'filter_opd'   => $filter_opd,
-            'search'       => $search,
-            'level'        => $level,
-            'id_opd_admin' => $id_opd_admin,
-            'total_foto'   => $total_foto,
-            'total_kb'     => $total_kb,
+            'title'           => 'Rekap Kehadiran - ' . $kegiatan['nama_kegiatan'],
+            'kegiatan'        => $kegiatan,
+            'peserta'         => $peserta,
+            'rekap_opd'       => $rekap_opd,
+            'list_opd'        => $list_opd,
+            'filter_opd'      => $filter_opd,
+            'filter_sync'     => $filter_sync,
+            'search'          => $search,
+            'level'           => $level,
+            'id_opd_admin'    => $id_opd_admin,
+            'total_foto'      => $total_foto,
+            'total_kb'        => $total_kb,
+            'count_synced'    => $count_synced,
+            'count_pending'   => $count_pending,
+            'count_unmatched' => $count_unmatched,
         ]);
     }
 
@@ -347,12 +400,93 @@ class Kegiatan extends BaseController
             'updated_at'       => date('Y-m-d H:i:s'),
         ]);
 
-        $totalSynced = KegiatanModel::syncAllToPresensi((int)$id);
+        $res = KegiatanModel::syncAllToPresensi((int)$id);
         $from = $this->request->getGet('from');
         $redirectUrl = ($from === 'index') ? base_url('kegiatan') : base_url('kegiatan/rekap/' . $id);
 
-        return redirect()->to($redirectUrl)
-            ->with('success', "Sinkronisasi berhasil! Sebanyak {$totalSynced} pegawai pada kegiatan \"{$kegiatan['nama_kegiatan']}\" telah tercatat di Presensi Harian dengan predikat Hadir (Apel) & absen berikutnya otomatis sinkron.");
+        $msg = "Sinkronisasi \"{$kegiatan['nama_kegiatan']}\" selesai! Baru disinkron: {$res['synced']} pegawai"
+            . ($res['already'] > 0 ? ", Sudah tersinkron sebelumnya: {$res['already']} pegawai" : "")
+            . ($res['unmatched'] > 0 ? ". ⚠️ {$res['unmatched']} peserta NIP tidak cocok dengan database Pegawai (cek status merah di Rekap untuk menautkan)." : ".");
+
+        return redirect()->to($redirectUrl)->with('success', $msg);
+    }
+
+    /**
+     * AJAX Pencarian Pegawai DB untuk Modal Tautkan Pegawai (Perbaikan NIP Typo/Manual)
+     */
+    public function cari_pegawai_ajax()
+    {
+        $q = trim((string)$this->request->getGet('q'));
+        if (strlen($q) < 2) {
+            return $this->response->setJSON([]);
+        }
+
+        $rows = $this->db->table('pegawai p')
+            ->select('p.id_pegawai, p.nip, p.nama_lengkap, p.jabatan, p.id_opd, o.nama_opd')
+            ->join('opd o', 'o.id_opd = p.id_opd', 'left')
+            ->groupStart()
+                ->like('p.nama_lengkap', $q)
+                ->orLike('p.nip', $q)
+            ->groupEnd()
+            ->orderBy('p.nama_lengkap', 'ASC')
+            ->limit(15)
+            ->get()
+            ->getResultArray();
+
+        return $this->response->setJSON($rows);
+    }
+
+    /**
+     * Tautkan Entri Absensi Bermasalah (Typo NIP / Manual) ke Data Pegawai Asli & Sinkronkan ke Presensi
+     */
+    public function tautkan_pegawai()
+    {
+        $idAbsensi = (int)$this->request->getPost('id_absensi');
+        $idPegawai = (int)$this->request->getPost('id_pegawai');
+
+        $absen = $this->db->table('kegiatan_absensi')->where('id_absensi', $idAbsensi)->get()->getRowArray();
+        $pegawai = $this->db->table('pegawai p')
+            ->select('p.*, o.nama_opd')
+            ->join('opd o', 'o.id_opd = p.id_opd', 'left')
+            ->where('p.id_pegawai', $idPegawai)
+            ->get()->getRowArray();
+
+        if (!$absen || !$pegawai) {
+            return redirect()->back()->with('error', 'Data absensi atau pegawai tidak ditemukan.');
+        }
+
+        $kegiatan = $this->db->table('kegiatan_khusus')->where('id_kegiatan', $absen['id_kegiatan'])->get()->getRowArray();
+        if (!$this->isAdminKabupaten() && (int)($kegiatan['id_opd_penyelenggara'] ?? 0) !== (int)session()->get('id_opd') && (int)$absen['id_opd'] !== (int)session()->get('id_opd')) {
+            return redirect()->back()->with('error', 'Anda tidak memiliki izin mengubah entri ini.');
+        }
+
+        // Cek apakah NIP asli sudah tercatat pada kegiatan ini di baris lain
+        $duplikat = $this->db->table('kegiatan_absensi')
+            ->where('id_kegiatan', $absen['id_kegiatan'])
+            ->where('nip', $pegawai['nip'])
+            ->where('id_absensi !=', $idAbsensi)
+            ->get()->getRowArray();
+
+        if ($duplikat) {
+            return redirect()->back()->with('error', "Pegawai {$pegawai['nama_lengkap']} (NIP: {$pegawai['nip']}) sudah memiliki data absen lain yang valid pada kegiatan ini. Anda dapat menghapus entri salah ketik ini.");
+        }
+
+        $this->db->table('kegiatan_absensi')->where('id_absensi', $idAbsensi)->update([
+            'id_pegawai'   => $pegawai['id_pegawai'],
+            'nip'          => $pegawai['nip'],
+            'nama_lengkap' => $pegawai['nama_lengkap'],
+            'id_opd'       => $pegawai['id_opd'],
+            'nama_opd'     => $pegawai['nama_opd'] ?: $absen['nama_opd'],
+            'jabatan'      => $pegawai['jabatan'] ?: $absen['jabatan'],
+        ]);
+
+        // Segera sinkronkan ke tabel presensi jika flag aktif (atau sinkron langsung karena admin menautkan)
+        $absenUpdated = $this->db->table('kegiatan_absensi')->where('id_absensi', $idAbsensi)->get()->getRowArray();
+        if ($kegiatan && $absenUpdated) {
+            KegiatanModel::syncPesertaToPresensi($kegiatan, $absenUpdated);
+        }
+
+        return redirect()->back()->with('success', "Berhasil menautkan & menyinkronkan {$pegawai['nama_lengkap']} ({$pegawai['nip']}) ke Presensi Harian sebagai Hadir (Apel)!");
     }
 
     /**

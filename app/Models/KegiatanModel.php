@@ -230,8 +230,10 @@ class KegiatanModel extends Model
     /**
      * Sinkronkan seluruh peserta yang sudah absen pada suatu kegiatan ke tabel `presensi` (Hadir Apel).
      * Dioptimasi dengan bulk preload & insertBatch agar ribuan peserta selesai < 1 detik.
+     *
+     * @return array{synced:int, already:int, unmatched:int}
      */
-    public static function syncAllToPresensi(int $idKegiatan): int
+    public static function syncAllToPresensi(int $idKegiatan): array
     {
         $db = \Config\Database::connect();
         $kegiatan = $db->table('kegiatan_khusus')->where('id_kegiatan', $idKegiatan)->get()->getRowArray();
@@ -244,12 +246,15 @@ class KegiatanModel extends Model
         $days = ['Sun' => 'Minggu', 'Mon' => 'Senin', 'Tue' => 'Selasa', 'Wed' => 'Rabu', 'Thu' => 'Kamis', 'Fri' => 'Jumat', 'Sat' => 'Sabtu'];
         $namaHariIndo = $days[date('D', strtotime($tgl))] ?? 'Senin';
 
-        // 1. Preload pegawai (by id_pegawai & by nip)
+        // 1. Preload pegawai (by id_pegawai & by normalized nip)
         $pegById = [];
         $pegByNip = [];
         foreach ($db->table('pegawai')->select('id_pegawai, nip, id_opd')->get()->getResultArray() as $pg) {
             $pegById[(int)$pg['id_pegawai']] = $pg;
-            $pegByNip[(string)$pg['nip']] = $pg;
+            $cleanDbNip = preg_replace('/[^a-zA-Z0-9]/', '', (string)$pg['nip']);
+            if ($cleanDbNip !== '') {
+                $pegByNip[$cleanDbNip] = $pg;
+            }
         }
 
         // 2. Preload OPD id_jam_kerja
@@ -291,17 +296,30 @@ class KegiatanModel extends Model
         $nowStr = date('Y-m-d H:i:s');
         $batchInsert = [];
         $synced = 0;
+        $already = 0;
+        $unmatched = 0;
 
         foreach ($peserta as $absen) {
             $idPegawai = !empty($absen['id_pegawai']) ? (int)$absen['id_pegawai'] : 0;
-            $nip = (string)($absen['nip'] ?? '');
+            $nip = preg_replace('/[^a-zA-Z0-9]/', '', (string)($absen['nip'] ?? ''));
 
             $pegawai = ($idPegawai > 0 && isset($pegById[$idPegawai]))
                 ? $pegById[$idPegawai]
                 : (!empty($nip) && isset($pegByNip[$nip]) ? $pegByNip[$nip] : null);
 
-            if (!$pegawai) continue;
+            if (!$pegawai) {
+                $unmatched++;
+                continue;
+            }
             $idPegawai = (int)$pegawai['id_pegawai'];
+
+            // Perbaiki id_pegawai pada kegiatan_absensi jika sebelumnya NULL namun NIP cocok
+            if (empty($absen['id_pegawai']) && !empty($absen['id_absensi'])) {
+                $db->table('kegiatan_absensi')->where('id_absensi', $absen['id_absensi'])->update([
+                    'id_pegawai' => $idPegawai,
+                    'nip'        => $pegawai['nip'],
+                ]);
+            }
 
             $jamAbsenClean = !empty($absen['jam_absen'])
                 ? date('H:i:s', strtotime((string)$absen['jam_absen']))
@@ -372,6 +390,8 @@ class KegiatanModel extends Model
                     $updateFields['updated_at'] = $nowStr;
                     $db->table('presensi')->where('id_presensi', $cekHarian['id_presensi'])->update($updateFields);
                     $synced++;
+                } else {
+                    $already++;
                 }
             }
         }
@@ -382,7 +402,11 @@ class KegiatanModel extends Model
             }
         }
 
-        return $synced;
+        return [
+            'synced'    => $synced,
+            'already'   => $already,
+            'unmatched' => $unmatched,
+        ];
     }
 
     /**
